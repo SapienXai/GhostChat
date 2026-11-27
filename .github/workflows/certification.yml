@@ -73,7 +73,8 @@ jobs:
         if: inputs.suite == 'resources'
         env:
           GHOSTCHAT_RESOURCE_CYCLES: '1'
-        run: pnpm exec playwright test -g 'resource control|widget mount cycles|100 scope switches|Danmaku unmounts'
+          GHOSTCHAT_RESOURCE_HISTORY: '1'
+        run: pnpm exec playwright test -g 'resource control|widget mount cycles|100 scope switches|Danmaku unmounts|controlled persisted history'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

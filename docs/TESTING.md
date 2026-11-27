@@ -50,14 +50,27 @@ GHOSTCHAT_PEER_LEVELS=2,5,32,33,34 GHOSTCHAT_MATRIX_NO_TRACE=1 \
 GHOSTCHAT_PEER_LEVELS=10,20 GHOSTCHAT_MATRIX_NO_TRACE=1 \
   GHOSTCHAT_MATRIX_LOG=.output/certification/mesh-repeat.jsonl \
   pnpm exec playwright test -g 'independent participant profiles' --repeat-each=3
-GHOSTCHAT_SOAK_MINUTES=60 GHOSTCHAT_SOAK_LOG=.output/certification/soak-final.jsonl \
+GHOSTCHAT_RESOURCE_CYCLES=1 pnpm exec playwright test -g 'resource control|widget mount cycles|100 scope switches|Danmaku unmounts'
+GHOSTCHAT_RESOURCE_HISTORY=1 pnpm exec playwright test -g 'controlled persisted history'
+GHOSTCHAT_SOAK_MINUTES=120 GHOSTCHAT_SOAK_ICE=1 GHOSTCHAT_SOAK_LOG=.output/certification/soak-final-120.jsonl \
   pnpm exec playwright test -g 'message soak'
 bash scripts/certify-turn.sh
 ```
 
-Give each matrix or soak a fresh JSONL path. Levels through 33 require one saved copy per sender/receiver pair plus recovery after a signaling interruption. At 34 the test measures actual reach and asserts bounded admission. Browser processes are sampled through CDP and `ps`. If full tracing exceeds test-host resources, keep the matrix data and failure screenshots and repeat the affected level separately. Set `GHOSTCHAT_MATRIX_ICE=1` to record anonymous ICE and transport states, or `GHOSTCHAT_MATRIX_LATE_JOIN=1` at 33 to test a late arrival. For diagnostic soak runs, `GHOSTCHAT_SOAK_ICE=1` adds connected peer endpoints and `GHOSTCHAT_SOAK_TRACE_TIMERS=1` traces browser timer events through navigation teardown. The extended GitHub workflow supports upgrade, mesh and soak and uploads checksums and aggregate data. Manual dispatch becomes available when the workflow is registered on the default branch. Keep profiles, failure traces, credentials and TLS keys local.
+Give each matrix or soak a fresh JSONL path. Levels through 33 require one saved copy per sender/receiver pair plus recovery after a signaling interruption. At 34 the test measures actual reach and asserts bounded admission. Browser processes are sampled through CDP and `ps`. If full tracing exceeds test-host resources, keep the matrix data and failure screenshots and repeat the affected level separately. Set `GHOSTCHAT_MATRIX_ICE=1` to record anonymous ICE and transport states, or `GHOSTCHAT_MATRIX_LATE_JOIN=1` at 33 to test a late arrival.
+
+The resource suite keeps normal and forced-GC measurements separate. In the history profile, 50 and 100 exact synthetic messages must persist through a full reload. Set `GHOSTCHAT_RESOURCE_SNAPSHOT=1` with the widget cycle test for two heap snapshots. The harness keeps detached-node counts, shallow bytes and incoming edge types and discards the raw snapshot. Use `GHOSTCHAT_MATRIX_NO_TRACE=1` when collecting heap snapshots in parallel to avoid pressure on trace archives. `GHOSTCHAT_SOAK_ICE=1` adds connected peer endpoints. `GHOSTCHAT_SOAK_TRACE_TIMERS=1` records browser timer events through navigation teardown and is intended for short diagnostics. The extended GitHub workflow supports upgrade, mesh, resources and 60-, 120- or 180-minute soak. It uploads checksums and aggregate data. Manual dispatch becomes available when the workflow is registered on the default branch. Keep profiles, failure traces, credentials and TLS keys local.
 
 The TURN harness starts loopback coturn on UDP 3479 with disposable credentials and stops it on exit. It uses Docker by default. Set `GHOSTCHAT_TURNSERVER` to a local coturn executable to run without Docker. The test requires relay-only ICE candidates and acknowledged delivery.
+
+To probe 45 ms of delay in each direction and loss of every 13th datagram, set `GHOSTCHAT_TURN_IMPAIRMENT=1` with the exact package and a local `GHOSTCHAT_TURNSERVER`. Run the shell script once per trial, so each gets a new relay and UDP proxy. Reusing a small relay port range across Playwright repeats can leave allocations from earlier profiles alive. The probe reports cold readiness and delivery, then closes both signaling sockets once and checks recovery. The first assertion failure remains a failed trial. `GHOSTCHAT_TURN_LOSS_OFFSET` rotates the initial loss phase.
+
+```sh
+for trial in $(seq 0 9); do
+  GHOSTCHAT_TURN_IMPAIRMENT=1 GHOSTCHAT_TURN_LOSS_OFFSET="$trial" \
+    GHOSTCHAT_TEST_RESULTS_DIR=".output/certification/turn-$trial" bash scripts/certify-turn.sh
+done
+```
 
 Download the published 0.6.4 ZIP into an isolated path. The upgrade test keeps the same unpacked installation path and browser data directory across package replacement and restart. The mixed-protocol test runs both exact packages in independent clean profiles. Use production-signaling packages for both.
 

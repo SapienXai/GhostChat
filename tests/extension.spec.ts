@@ -1745,6 +1745,58 @@ test('extension-off resource control for the widget cycle fixture', async () => 
   }
 })
 
+test('resource profile with controlled persisted history size', async () => {
+  test.skip(process.env.GHOSTCHAT_RESOURCE_HISTORY !== '1', 'Explicit stored-history diagnostics')
+  test.setTimeout(100_000)
+  const signaling = await startSignaling(port)
+  const profile = await openProfile('resource-history', { verifyWorker: true, reduceMotion: true })
+  const site = 'resource-history'
+  try {
+    await openWidget(profile.page, site)
+    const session = await profile.context.newCDPSession(profile.page)
+    await session.send('Performance.enable')
+    const expected = Array.from({ length: 100 }, (_, i) => 'history profile message ' + String(i).padStart(3, '0'))
+    const history = async () =>
+      (await messagesInStorage(profile.options, site, 'GHOST_CHAT_MESSAGE_LIST'))
+        .filter((body) => expected.includes(body))
+        .sort()
+    const sample = async (label: string) => {
+      const { metrics } = await session.send('Performance.getMetrics')
+      await session.send('HeapProfiler.collectGarbage')
+      const { metrics: afterGc } = await session.send('Performance.getMetrics')
+      console.log(
+        JSON.stringify({
+          label,
+          rows: (await history()).length,
+          heap: metrics.find(({ name }) => name === 'JSHeapUsedSize')?.value,
+          postGc: afterGc.find(({ name }) => name === 'JSHeapUsedSize')?.value,
+          listeners: metrics.find(({ name }) => name === 'JSEventListeners')?.value,
+          postGcListeners: afterGc.find(({ name }) => name === 'JSEventListeners')?.value
+        })
+      )
+    }
+    await sample('empty')
+    for (const [i, message] of expected.entries()) {
+      await sendText(profile.page, message)
+      if (i + 1 === 50 || i + 1 === 100) {
+        await expect.poll(history).toEqual(expected.slice(0, i + 1))
+        await sample('after sends')
+      }
+    }
+    await profile.page.reload()
+    await expect(profile.page.locator('ghost-chat textarea')).toBeVisible()
+    await expect(profile.page.getByText(expected[99], { exact: true })).toBeVisible()
+    await expect.poll(history).toEqual(expected)
+    await sample('after reload')
+    await profile.page.goto('about:blank')
+    await expect.poll(() => signaling.io.of('/').sockets.size).toBe(0)
+    await session.detach()
+  } finally {
+    await profile.close()
+    await signaling.close()
+  }
+})
+
 test('widget mount cycles retain only current document and shadow listeners', async () => {
   test.skip(process.env.GHOSTCHAT_RESOURCE_CYCLES !== '1', 'Explicit resource lifecycle diagnostics')
   test.setTimeout(120_000)

@@ -1,6 +1,6 @@
 import { test, expect, chromium } from '@playwright/test'
 import type { Browser } from 'wxt/browser'
-import type { BrowserContext, Page } from '@playwright/test'
+import type { BrowserContext, CDPSession, Page } from '@playwright/test'
 import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
@@ -505,15 +505,99 @@ test('release build exchanges a message over public Artico signaling', async () 
 
 test('bounded relay-only WebRTC with isolated TURN', async () => {
   test.skip(!process.env.GHOSTCHAT_TURN_FILE, 'A local TURN credential file is required')
+  const impairment = process.env.GHOSTCHAT_TURN_IMPAIRMENT === '1'
+  if (impairment) test.setTimeout(70_000)
   const signaling = await startSignaling(port)
   const a = await openProfile('relay-a')
   const b = await openProfile('relay-b')
   try {
+    const observers = impairment ? await Promise.all([a, b].map(({ context }) => openIceObserver(context))) : []
     await Promise.all([openWidget(a.page, 'relay'), openWidget(b.page, 'relay')])
-    await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
-    await sendText(a.page, 'controlled TURN message')
-    await expect(b.page.getByText('controlled TURN message', { exact: true })).toBeVisible()
-    await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
+    const exchange = async (stage: string, started = performance.now()) => {
+      const payload = 'controlled TURN message ' + stage
+      const received = b.page.locator('[data-message-id]').getByText(payload, { exact: true })
+      const sent = a.page.locator('[data-message-id]').filter({ has: a.page.getByText(payload, { exact: true }) })
+      await expect.poll(() => signaling.io.of('/').sockets.size).toBe(2)
+      const signalingMs = Math.round(performance.now() - started)
+      try {
+        await Promise.all(
+          [a.page, b.page].map((page) =>
+            expect(page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+          )
+        )
+        const readyMs = Math.round(performance.now() - started)
+        const sendStarted = performance.now()
+        await sendText(a.page, payload)
+        await expect(received).toHaveCount(1)
+        await expect(sent.getByText('Received by a peer', { exact: true })).toBeVisible()
+        if (impairment) {
+          console.log(
+            JSON.stringify({
+              stage,
+              signalingMs,
+              readyMs,
+              ackMs: Math.round(performance.now() - sendStarted),
+              delivered: 1,
+              signaling: signaling.snapshot(),
+              connections: await Promise.all(observers.map(browserIceStates))
+            })
+          )
+        }
+      } catch (error) {
+        if (impairment) {
+          const elapsedMs = Math.round(performance.now() - started)
+          const status = async () => {
+            for (const label of ['Received by a peer', 'Delivery unconfirmed', 'Local only', 'Sending…']) {
+              if (await sent.getByText(label, { exact: true }).isVisible()) return label
+            }
+            return 'No send status'
+          }
+          const atDeadline = await status()
+          if (atDeadline === 'Sending…') {
+            await expect
+              .poll(status, { timeout: 3000 })
+              .not.toBe('Sending…')
+              .catch(() => {})
+          }
+          console.log(
+            JSON.stringify({
+              stage,
+              signalingMs,
+              elapsedMs,
+              received: await received.count(),
+              atDeadline,
+              finalStatus: await status(),
+              ready: await Promise.all(
+                [a.page, b.page].map((page) => page.getByText('P2P Ready', { exact: true }).isVisible())
+              ),
+              signaling: signaling.snapshot(),
+              connections: await Promise.all(observers.map(browserIceStates))
+            })
+          )
+        }
+        throw error
+      }
+    }
+    if (impairment) {
+      let firstError: unknown
+      try {
+        await exchange('initial')
+      } catch (error) {
+        firstError = error
+      }
+      const previousSockets = new Set(signaling.io.of('/').sockets.keys())
+      const disconnectedAt = performance.now()
+      for (const socket of signaling.io.of('/').sockets.values()) socket.conn.close()
+      await expect
+        .poll(() => [...signaling.io.of('/').sockets.keys()].filter((id) => !previousSockets.has(id)).length, {
+          timeout: 15_000
+        })
+        .toBe(2)
+      await exchange('after signaling reconnect', disconnectedAt)
+      if (firstError) throw firstError
+    } else {
+      await exchange('initial')
+    }
     expect([...signaling.candidateTypes]).toEqual(['relay'])
   } finally {
     await Promise.all([a.close(), b.close()])
@@ -552,6 +636,7 @@ test('long-running two-profile lifecycle and message soak', async () => {
     const start = Date.now()
     let iteration = 0
     let useGlobal = false
+    const sentMessages = { local: new Set<string>(), global: new Set<string>() }
     while (Date.now() - start < minutes * 60_000) {
       if (iteration && iteration % 3 === 0) {
         for (const { page } of [a, b]) await page.getByRole('switch', { name: /local and global/i }).click()
@@ -571,10 +656,14 @@ test('long-running two-profile lifecycle and message soak', async () => {
         )
       )
       const body = `soak-${iteration}-${useGlobal ? 'global' : 'local'}`
+      const scope = useGlobal ? 'global' : 'local'
+      const messageStarted = performance.now()
       await sendText(a.page, body)
       await expect(b.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
       const sent = a.page.locator('[data-message-id]').filter({ has: a.page.getByText(body, { exact: true }) })
       await expect(sent.getByText('Received by a peer', { exact: true })).toBeVisible()
+      const ackMs = Math.round(performance.now() - messageStarted)
+      sentMessages[scope].add(body)
       const pending = a.page.getByText('Sending…', { exact: true })
       await expect(pending).toHaveCount(0)
       const { metrics } = await session.send('Performance.getMetrics')
@@ -585,7 +674,8 @@ test('long-running two-profile lifecycle and message soak', async () => {
         JSON.stringify({
           elapsedMs: Date.now() - start,
           iteration,
-          scope: useGlobal ? 'global' : 'local',
+          scope,
+          ackMs,
           sockets: signaling.io.of('/').sockets.size,
           heap: metrics.find(({ name }) => name === 'JSHeapUsedSize')?.value,
           taskSeconds: metrics.find(({ name }) => name === 'TaskDuration')?.value,
@@ -601,14 +691,30 @@ test('long-running two-profile lifecycle and message soak', async () => {
       const remaining = minutes * 60_000 - (Date.now() - start)
       if (remaining > 0) await new Promise((sleep) => setTimeout(sleep, Math.min(remaining, 30_000)))
     }
+    const completedMs = Date.now() - start
+    const persisted = { local: 0, global: 0 }
+    for (const [scope, key] of [
+      ['local', 'GHOST_CHAT_MESSAGE_LIST'],
+      ['global', 'GHOST_CHAT_GLOBAL_MESSAGE_LIST']
+    ] as const) {
+      await expect
+        .poll(async () => {
+          const rows = await messagesInStorage(b.options, site, key)
+          const matching = rows.filter((message) => sentMessages[scope].has(message))
+          persisted[scope] = matching.length
+          return new Set(matching).size
+        })
+        .toBe(sentMessages[scope].size)
+      expect(persisted[scope]).toBe(sentMessages[scope].size)
+    }
     await appendFile(
       evidence,
-      JSON.stringify({ completedMs: Date.now() - start, iteration, pageErrors: problems.length, consoleErrors }) + '\n'
+      JSON.stringify({ completedMs, iteration, persisted, pageErrors: problems.length, consoleErrors }) + '\n'
     )
     expect(problems).toEqual([])
+    await Promise.all([a.page.goto('about:blank'), b.page.goto('about:blank')])
+    await expect.poll(() => signaling.io.of('/').sockets.size).toBe(0)
     if (stopTimerTrace) {
-      await Promise.all([a.page.goto('about:blank'), b.page.goto('about:blank')])
-      await expect.poll(() => signaling.io.of('/').sockets.size).toBe(0)
       const timers = await stopTimerTrace()
       console.log('Browser timer events during the soak and teardown', timers)
       await appendFile(evidence, JSON.stringify({ timers }) + '\n')
@@ -893,7 +999,7 @@ test('exact release ZIPs keep legacy and v2 live rooms isolated', async () => {
   }
 })
 
-async function processSample(profiles: Awaited<ReturnType<typeof openProfile>>[]) {
+async function processSample(profiles: { context: BrowserContext }[]) {
   const samples = await Promise.all(
     profiles.map(async ({ context }) => {
       const session = await context.browser()!.newBrowserCDPSession()
@@ -1537,6 +1643,356 @@ test('exact widget interactions preserve chat and discovery features', async () 
     })
   } finally {
     await Promise.all([a.close(), b.close()])
+    await signaling.close()
+  }
+})
+
+async function contentWorld(session: CDPSession, extensionId: string) {
+  const worlds: { id: number; origin: string; name: string }[] = []
+  const onContext = ({ context }: { context: (typeof worlds)[number] }) => worlds.push(context)
+  session.on('Runtime.executionContextCreated', onContext)
+  await session.send('Runtime.enable')
+  session.off('Runtime.executionContextCreated', onContext)
+  const world = worlds.find(({ name, origin }) => origin.includes(extensionId) || name === 'GhostChat')
+  if (!world) throw new Error('GhostChat content script world unavailable')
+  return world.id
+}
+
+async function detachedHeapSummary(session: CDPSession) {
+  const chunks: string[] = []
+  const collect = ({ chunk }: { chunk: string }) => chunks.push(chunk)
+  session.on('HeapProfiler.addHeapSnapshotChunk', collect)
+  try {
+    await session.send('HeapProfiler.takeHeapSnapshot')
+  } finally {
+    session.off('HeapProfiler.addHeapSnapshotChunk', collect)
+  }
+  const {
+    snapshot,
+    nodes,
+    edges
+  }: {
+    snapshot: { meta: { node_fields: string[]; node_types: string[][]; edge_fields: string[]; edge_types: string[][] } }
+    nodes: number[]
+    edges: number[]
+  } = JSON.parse(chunks.join(''))
+  const { node_fields, node_types, edge_fields, edge_types } = snapshot.meta
+  const size = node_fields.indexOf('self_size')
+  const detachedness = node_fields.indexOf('detachedness')
+  const edgeCount = node_fields.indexOf('edge_count')
+  const target = edge_fields.indexOf('to_node')
+  const native = node_types[0].indexOf('native')
+  const weak = edge_types[0].indexOf('weak')
+  const detached = new Set<number>()
+  let shallowBytes = 0
+  for (let i = 0; i < nodes.length; i += node_fields.length) {
+    if (nodes[i] !== native || nodes[i + detachedness] !== 2) continue
+    detached.add(i)
+    shallowBytes += nodes[i + size]
+  }
+  const incoming: Record<string, number> = {}
+  let edge = 0
+  for (let i = 0; i < nodes.length; i += node_fields.length) {
+    for (let j = 0; j < nodes[i + edgeCount]; j++, edge += edge_fields.length) {
+      if (edges[edge] === weak || !detached.has(edges[edge + target]) || detached.has(i)) continue
+      const kind = node_types[0][nodes[i]]
+      incoming[kind] = (incoming[kind] ?? 0) + 1
+    }
+  }
+  // Keep aggregate types and byte counts. The snapshot itself can contain page strings.
+  return { detachedNodes: detached.size, shallowBytes, incoming }
+}
+
+test('extension-off resource control for the widget cycle fixture', async () => {
+  test.skip(process.env.GHOSTCHAT_RESOURCE_CYCLES !== '1', 'Explicit resource lifecycle diagnostics')
+  const browser = await chromium.launch({
+    channel: process.env.GHOSTCHAT_NATIVE_BROWSER === 'chrome' ? 'chrome' : 'chromium'
+  })
+  const context = await browser.newContext({ viewport: { width: 1120, height: 800 }, reducedMotion: 'reduce' })
+  try {
+    const page = await context.newPage()
+    const url = 'https://resource-widget.ghostchat-test.example/'
+    await context.route(url, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><title>Private document label</title><meta name="description" content="Private metadata"><body>GhostChat test page<button>Toggle fixture</button>'
+      })
+    )
+    await page.goto(url)
+    expect(await page.locator('ghost-chat').count()).toBe(0)
+    const session = await context.newCDPSession(page)
+    await session.send('Performance.enable')
+    for (const phase of ['before', 'after']) {
+      if (phase === 'after') {
+        for (let click = 0; click < 200; click++) await page.getByRole('button', { name: 'Toggle fixture' }).click()
+      }
+      const { metrics } = await session.send('Performance.getMetrics')
+      await session.send('HeapProfiler.collectGarbage')
+      const { metrics: afterGc } = await session.send('Performance.getMetrics')
+      console.log(
+        JSON.stringify({
+          phase,
+          heap: metrics.find(({ name }) => name === 'JSHeapUsedSize')?.value,
+          postGc: afterGc.find(({ name }) => name === 'JSHeapUsedSize')?.value,
+          rendererListeners: metrics.find(({ name }) => name === 'JSEventListeners')?.value,
+          process: await processSample([{ context }])
+        })
+      )
+    }
+    await session.detach()
+  } finally {
+    await browser.close()
+  }
+})
+
+test('widget mount cycles retain only current document and shadow listeners', async () => {
+  test.skip(process.env.GHOSTCHAT_RESOURCE_CYCLES !== '1', 'Explicit resource lifecycle diagnostics')
+  test.setTimeout(120_000)
+  const signaling = await startSignaling(port)
+  const profile = await openProfile('resource-widget', { reduceMotion: true, verifyWorker: true })
+  try {
+    await openWidget(profile.page, 'resource-widget')
+    const session = await profile.context.newCDPSession(profile.page)
+    await session.send('Performance.enable')
+    const contextId = await contentWorld(session, profile.extensionId)
+    const captureSnapshot = process.env.GHOSTCHAT_RESOURCE_SNAPSHOT === '1'
+    const sampleStep = captureSnapshot ? 100 : 25
+    const sample = async (label: string) => {
+      const { metrics } = await session.send('Performance.getMetrics')
+      const listeners = []
+      for (const expression of ['document', "document.querySelector('ghost-chat').shadowRoot"]) {
+        const { result } = await session.send('Runtime.evaluate', {
+          contextId,
+          expression,
+          objectGroup: 'resource-sample'
+        })
+        const actual = await session.send('DOMDebugger.getEventListeners', { objectId: result.objectId! })
+        listeners.push(actual.listeners.filter(({ type }) => type === 'click').length)
+      }
+      await session.send('Runtime.releaseObjectGroup', { objectGroup: 'resource-sample' })
+      await session.send('HeapProfiler.collectGarbage')
+      const { metrics: afterGc } = await session.send('Performance.getMetrics')
+      const heapGraph = captureSnapshot ? await detachedHeapSummary(session) : undefined
+      const { detachedNodes } = await session.send('DOM.getDetachedDomNodes')
+      const detached = Object.fromEntries(
+        Object.entries(Object.groupBy(detachedNodes, ({ treeNode }) => treeNode.nodeName)).map(([name, roots]) => [
+          name,
+          roots!.length
+        ])
+      )
+      const metric = (name: string) => metrics.find((entry) => entry.name === name)?.value
+      console.log(
+        JSON.stringify({
+          label,
+          listeners,
+          detached,
+          heapGraph,
+          heap: metric('JSHeapUsedSize'),
+          postGc: afterGc.find(({ name }) => name === 'JSHeapUsedSize')?.value,
+          rendererListeners: metric('JSEventListeners'),
+          postGcListeners: afterGc.find(({ name }) => name === 'JSEventListeners')?.value,
+          process: await processSample([profile])
+        })
+      )
+      return listeners
+    }
+    const toggle = profile.page.locator('ghost-chat button:has(video)')
+    const composer = profile.page.locator('ghost-chat textarea')
+    await expect(composer).toBeVisible()
+    const initial = await sample('widget open before cycles')
+    expect(initial.every((count) => count > 0)).toBe(true)
+    for (let cycle = 1; cycle <= 100; cycle++) {
+      await toggle.click()
+      await expect(composer).toHaveCount(0)
+      await toggle.click()
+      await expect(composer).toBeVisible()
+      if (cycle % sampleStep === 0) expect.soft(await sample('widget open after ' + cycle)).toEqual(initial)
+    }
+    expect(signaling.io.of('/').sockets.size).toBe(1)
+    await profile.page.goto('about:blank')
+    await expect.poll(() => signaling.io.of('/').sockets.size).toBe(0)
+    await session.detach()
+  } finally {
+    await profile.close()
+    await signaling.close()
+  }
+})
+
+test('100 scope switches and repeated reconnects release obsolete room resources', async () => {
+  test.skip(process.env.GHOSTCHAT_RESOURCE_CYCLES !== '1', 'Explicit resource lifecycle diagnostics')
+  test.setTimeout(230_000)
+  const signaling = await startSignaling(port)
+  const a = await openProfile('resource-scope-a', { reduceMotion: true, verifyWorker: true })
+  const b = await openProfile('resource-scope-b', { reduceMotion: true, verifyWorker: true })
+  const profiles = [a, b]
+  try {
+    const observers = await Promise.all(profiles.map(({ context }) => openIceObserver(context)))
+    await Promise.all(profiles.map(({ page }) => openWidget(page, 'resource-scope')))
+    const ready = () =>
+      Promise.all(
+        profiles.map(({ page }) =>
+          expect(page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+        )
+      )
+    const socketIds = () => [...signaling.io.of('/').sockets.keys()]
+    const attached = async () => {
+      await expect
+        .poll(async () => {
+          const samples = await Promise.all(observers.map(browserIceStates))
+          return samples.map(({ transport }) => transport.current['connected'] ?? 0)
+        })
+        .toEqual([2, 2])
+      expect(socketIds()).toHaveLength(2)
+    }
+    const exchange = async (payload: string) => {
+      await sendText(a.page, payload)
+      await expect(b.page.locator('[data-message-id]').getByText(payload, { exact: true })).toHaveCount(1)
+      await expect(
+        a.page
+          .locator('[data-message-id]')
+          .filter({
+            has: a.page.getByText(payload, { exact: true })
+          })
+          .getByText('Received by a peer', { exact: true })
+      ).toBeVisible()
+    }
+    await ready()
+    await attached()
+    for (let cycle = 1; cycle <= 100; cycle++) {
+      await Promise.all(
+        profiles.map(async ({ page }) => {
+          const toggle = page.getByRole('switch', { name: /local and global/i })
+          await toggle.click()
+          await expect(toggle).toHaveAttribute('aria-checked', String(cycle % 2 === 1))
+        })
+      )
+      if (cycle % 10 === 0) {
+        await ready()
+        await attached()
+        await exchange('resource checkpoint ' + cycle)
+      }
+    }
+    for (let recovery = 1; recovery <= 8; recovery++) {
+      const previous = socketIds()
+      for (const socket of signaling.io.of('/').sockets.values()) socket.conn.close()
+      await expect.poll(() => socketIds().filter((id) => !previous.includes(id)).length, { timeout: 15_000 }).toBe(2)
+      await ready()
+      await attached()
+      await exchange('resource reconnect ' + recovery)
+    }
+    const site = 'https://resource-scope.ghostchat-test.example'
+    await a.page.evaluate((url) => history.pushState(null, '', url + '/fixture-spa'), site)
+    await exchange('resource after SPA')
+    await Promise.all(profiles.map(({ page }) => openWidget(page, 'resource-next-origin')))
+    await ready()
+    await attached()
+    await exchange('resource after origin switch')
+    for (let spare = 0; spare < 5; spare++) {
+      const page = await a.context.newPage()
+      await openWidget(page, 'resource-spare')
+      await expect.poll(() => socketIds().length).toBe(3)
+      await page.close()
+      await expect.poll(() => socketIds().length).toBe(2)
+    }
+    await Promise.all(profiles.map(({ page }) => page.goto('about:blank')))
+    await expect.poll(() => socketIds().length).toBe(0)
+    await expect
+      .poll(async () => {
+        const samples = await Promise.all(observers.map(browserIceStates))
+        return samples.map(({ transport }) => transport.current['connected'] ?? 0)
+      })
+      .toEqual([0, 0])
+    console.log(
+      '100 scope switches, eight reconnects, SPA, origin switch and five spare tabs passed. Teardown returned to zero sockets and RTC connections.'
+    )
+  } finally {
+    await Promise.all(profiles.map(({ close }) => close()))
+    await signaling.close()
+  }
+})
+
+test('Danmaku unmounts expired and disabled React roots', async () => {
+  test.skip(process.env.GHOSTCHAT_RESOURCE_CYCLES !== '1', 'Explicit resource lifecycle diagnostics')
+  test.setTimeout(90_000)
+  const signaling = await startSignaling(port)
+  const profile = await openProfile('resource-danmaku', { verifyWorker: true })
+  try {
+    const enable = (enabled: boolean) =>
+      profile.options.evaluate(async (danmakuEnabled) => {
+        const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+        const { GHOST_CHAT_USER_INFO: user } = await chrome.storage.sync.get('GHOST_CHAT_USER_INFO')
+        await chrome.storage.sync.set({ GHOST_CHAT_USER_INFO: { ...user!, danmakuEnabled } })
+      }, enabled)
+    await enable(true)
+    await openWidget(profile.page, 'resource-danmaku')
+    const overlay = profile.page.locator('ghost-chat [data-danmu-container]')
+    await expect(overlay).toBeAttached()
+    const session = await profile.context.newCDPSession(profile.page)
+    const contextId = await contentWorld(session, profile.extensionId)
+    const evaluate = async (expression: string) => {
+      const { result, exceptionDetails } = await session.send('Runtime.evaluate', {
+        contextId,
+        expression,
+        returnByValue: true
+      })
+      expect(exceptionDetails).toBeUndefined()
+      return result.value
+    }
+    const sentBodies: string[] = []
+    const capture = async (message: string) => {
+      sentBodies.push(message)
+      await sendText(profile.page, message)
+      await expect(overlay.getByText(message, { exact: true })).toBeVisible()
+      expect(
+        await evaluate(
+          "globalThis.resourceDanmakuNode = document.querySelector('ghost-chat').shadowRoot.querySelector('[data-danmu-container]').firstElementChild; Object.keys(resourceDanmakuNode).some(key => key.startsWith('__reactContainer$') && !!resourceDanmakuNode[key])"
+        )
+      ).toBe(true)
+    }
+    const remainsMounted = () =>
+      evaluate(
+        "Object.keys(resourceDanmakuNode).some(key => key.startsWith('__reactContainer$') && !!resourceDanmakuNode[key])"
+      )
+    await capture('resource expiry')
+    await expect.poll(() => evaluate('resourceDanmakuNode.isConnected'), { timeout: 16_000 }).toBe(false)
+    const expired = await remainsMounted()
+    await evaluate('delete globalThis.resourceDanmakuNode')
+    await capture('resource disable')
+    await enable(false)
+    await expect(overlay).toHaveCount(0)
+    const disabled = await remainsMounted()
+    await evaluate('delete globalThis.resourceDanmakuNode')
+    const timerTrace = await traceTimers(profile.context)
+    // The exact package is idle here, with the profile still mounted and Danmaku disabled.
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    const disabledTimers = await timerTrace()
+    console.log(JSON.stringify({ expired, disabled, disabledTimers }))
+    expect({ expired, disabled }).toEqual({ expired: false, disabled: false })
+    for (let index = 1; index <= 12; index++) {
+      await enable(true)
+      await expect(overlay).toBeAttached()
+      await capture('resource toggle ' + index)
+      await enable(false)
+      await expect(overlay).toHaveCount(0)
+      expect(await remainsMounted()).toBe(false)
+      await evaluate('delete globalThis.resourceDanmakuNode')
+    }
+    await enable(true)
+    await expect(overlay).toBeAttached()
+    sentBodies.push('resource re-enabled')
+    await sendText(profile.page, 'resource re-enabled')
+    await expect(overlay.getByText('resource re-enabled', { exact: true })).toBeVisible()
+    await expect
+      .poll(async () => {
+        const messages = await messagesInStorage(profile.options, 'resource-danmaku', 'GHOST_CHAT_MESSAGE_LIST')
+        return messages.filter((message) => sentBodies.includes(message)).sort()
+      })
+      .toEqual(sentBodies.toSorted())
+    await profile.page.goto('about:blank')
+    await expect.poll(() => signaling.io.of('/').sockets.size).toBe(0)
+    await session.detach()
+  } finally {
+    await profile.close()
     await signaling.close()
   }
 })

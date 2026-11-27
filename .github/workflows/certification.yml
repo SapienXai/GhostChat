@@ -8,7 +8,12 @@ on:
         type: choice
         required: true
         default: upgrade
-        options: [upgrade, mesh, soak]
+        options: [upgrade, mesh, resources, soak]
+      soak_minutes:
+        description: Controlled soak duration in minutes
+        type: choice
+        default: '120'
+        options: ['60', '120', '180']
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ permissions:
 jobs:
   certify:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.suite == 'soak' && 200 || 90 }}
     env:
       GHOSTCHAT_FIXTURE_EXACT: '1'
       GHOSTCHAT_MEASURE: live
@@ -61,9 +66,14 @@ jobs:
       - name: Exact package stability
         if: inputs.suite == 'soak'
         env:
-          GHOSTCHAT_SOAK_MINUTES: '60'
+          GHOSTCHAT_SOAK_MINUTES: ${{ inputs.soak_minutes }}
           GHOSTCHAT_SOAK_LOG: .output/certification/soak.jsonl
         run: pnpm exec playwright test -g 'message soak'
+      - name: Widget, peer and Danmaku resource lifecycles
+        if: inputs.suite == 'resources'
+        env:
+          GHOSTCHAT_RESOURCE_CYCLES: '1'
+        run: pnpm exec playwright test -g 'resource control|widget mount cycles|100 scope switches|Danmaku unmounts'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

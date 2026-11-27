@@ -1,5 +1,7 @@
 # GhostChat 0.7.0 Foundation & Stability
 
+The later [0.7.0 certification report](./CERTIFICATION_0.7.0.md) records the independent baseline rerun, networking and storage hardening, current ZIPs and remaining production blockers. The measurements and artifact hashes below belong to the foundation candidate.
+
 **Decision: NO-GO for production. Candidate packages are ready for acceptance testing.**
 
 The baseline was clean `master` at `2fb46ff`. A frozen install exposed 14 TypeScript errors and a Chrome packaging failure due to undeclared imports. A minimal import/dependency repair provided the comparable 0.6.4 browser build. That build also exposed that the Edge manifest omitted the product name, extension permissions, toolbar action and icon configuration.

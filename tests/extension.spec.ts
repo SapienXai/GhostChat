@@ -52,7 +52,14 @@ async function workerSourceHash(context: BrowserContext, workerUrl: string) {
 
 async function openProfile(
   name: string,
-  settings: { directory?: string; package?: string; seed?: boolean; verifyWorker?: boolean; bfcache?: boolean } = {}
+  settings: {
+    directory?: string
+    package?: string
+    seed?: boolean
+    verifyWorker?: boolean
+    bfcache?: boolean
+    reduceMotion?: boolean
+  } = {}
 ) {
   const profile = settings.directory ?? (await mkdtemp(join(tmpdir(), 'ghostchat-e2e-')))
   const packagePath = settings.package ?? extension
@@ -83,30 +90,40 @@ async function openProfile(
     ]
     context = await chromium.launchPersistentContext(profile, {
       channel: native === 'chrome' ? 'chrome' : native === 'edge' ? 'msedge' : 'chromium',
-      ignoreDefaultArgs,
+      ignoreDefaultArgs: native === 'edge' ? true : ignoreDefaultArgs,
       executablePath: process.env.GHOSTCHAT_CHROMIUM_PATH,
       headless: true,
+      reducedMotion: settings.reduceMotion ? 'reduce' : undefined,
       viewport: { width: 1120, height: 800 },
       args: [
         ...fixtureArgs,
-        ...(native
-          ? ['--enable-unsafe-extension-debugging']
-          : [`--disable-extensions-except=${packagePath}`, `--load-extension=${packagePath}`]),
+        ...(native === 'edge'
+          ? [
+              `--user-data-dir=${profile}`,
+              `--load-extension=${packagePath}`,
+              '--remote-debugging-pipe',
+              '--no-first-run',
+              '--headless=new',
+              'about:blank'
+            ]
+          : native
+            ? ['--enable-unsafe-extension-debugging']
+            : [`--disable-extensions-except=${packagePath}`, `--load-extension=${packagePath}`]),
         ...(!fixtureUsesPackagedSignaling() && (baseline || benchmark || process.env.GHOSTCHAT_MEASURE === 'live')
           ? []
           : ['--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests'])
       ]
     })
     let installedId: string | undefined
-    if (native) {
+    if (native === 'chrome') {
       const browser = context.browser()
       if (!browser) throw new Error('Native browser debugging session unavailable')
       const cdp = await browser.newBrowserCDPSession()
       const installed = await cdp.send('Extensions.loadUnpacked', { path: packagePath })
       installedId = installed.id
       await cdp.detach()
-      console.log(`Native ${native} binary: ${browser.version()}`)
     }
+    if (native) console.log(`Native ${native} binary: ${context.browser()?.version()}`)
     const manifest = JSON.parse(await readFile(join(packagePath, 'manifest.json'), 'utf8'))
     const expectedWorker = (worker: { url(): string }) => {
       const url = new URL(worker.url())
@@ -518,6 +535,11 @@ test('long-running two-profile lifecycle and message soak', async () => {
   }
   try {
     const site = `soak-${crypto.randomUUID().slice(0, 8)}`
+    const observers =
+      process.env.GHOSTCHAT_SOAK_ICE === '1'
+        ? await Promise.all([a, b].map(({ context }) => openIceObserver(context)))
+        : []
+    const stopTimerTrace = process.env.GHOSTCHAT_SOAK_TRACE_TIMERS === '1' ? await traceTimers(a.context) : undefined
     await Promise.all([openWidget(a.page, site), openWidget(b.page, site)])
     await expect.poll(() => signaling.io.of('/').sockets.size).toBe(2)
     const session = await a.context.newCDPSession(a.page)
@@ -552,6 +574,7 @@ test('long-running two-profile lifecycle and message soak', async () => {
       await expect(pending).toHaveCount(0)
       const { metrics } = await session.send('Performance.getMetrics')
       const process = await processSample([a, b])
+      const connections = await Promise.all(observers.map(browserIceStates))
       await appendFile(
         evidence,
         JSON.stringify({
@@ -562,6 +585,7 @@ test('long-running two-profile lifecycle and message soak', async () => {
           heap: metrics.find(({ name }) => name === 'JSHeapUsedSize')?.value,
           taskSeconds: metrics.find(({ name }) => name === 'TaskDuration')?.value,
           listeners: metrics.find(({ name }) => name === 'JSEventListeners')?.value,
+          connections: observers.length ? connections : undefined,
           pending: await pending.count(),
           process,
           pageErrors: problems.length
@@ -576,6 +600,13 @@ test('long-running two-profile lifecycle and message soak', async () => {
       JSON.stringify({ completedMs: Date.now() - start, iteration, pageErrors: problems }) + '\n'
     )
     expect(problems).toEqual([])
+    if (stopTimerTrace) {
+      await Promise.all([a.page.goto('about:blank'), b.page.goto('about:blank')])
+      await expect.poll(() => signaling.io.of('/').sockets.size).toBe(0)
+      const timers = await stopTimerTrace()
+      console.log('Browser timer events during the soak and teardown', timers)
+      await appendFile(evidence, JSON.stringify({ timers }) + '\n')
+    }
   } finally {
     await Promise.all([a.close(), b.close()])
     await signaling.close()
@@ -834,6 +865,21 @@ test('exact release ZIPs keep legacy and v2 live rooms isolated', async () => {
     await expect(oldProfile.page.getByText('legacy isolated message', { exact: true })).toHaveCount(1)
     await expect(oldProfile.page.getByText('v2 isolated message', { exact: true })).toHaveCount(0)
     await expect(newProfile.page.getByText('legacy isolated message', { exact: true })).toHaveCount(0)
+
+    await Promise.all(
+      [oldProfile.page, newProfile.page].map(async (page) => {
+        await openWidget(page, site + '-global')
+        await page.getByRole('button', { name: /Join Global Lobby/ }).click()
+        await expect(page.getByPlaceholder('Write to global chat...')).toBeVisible()
+      })
+    )
+    await expect(newProfile.page.getByText('P2P Waiting Peer', { exact: true })).toBeVisible()
+    await sendText(newProfile.page, 'v2 isolated global message')
+    await expect(newProfile.page.getByText('v2 isolated global message', { exact: true })).toHaveCount(1)
+    await sendText(oldProfile.page, 'legacy isolated global message')
+    await expect(oldProfile.page.getByText('legacy isolated global message', { exact: true })).toHaveCount(1)
+    await expect(oldProfile.page.getByText('v2 isolated global message', { exact: true })).toHaveCount(0)
+    await expect(newProfile.page.getByText('legacy isolated global message', { exact: true })).toHaveCount(0)
   } finally {
     await Promise.all([oldProfile?.close(), newProfile?.close()])
     await signaling?.close()
@@ -869,30 +915,80 @@ async function processSample(profiles: Awaited<ReturnType<typeof openProfile>>[]
 
 async function onlineCount(page: Page) {
   const button = await page.getByRole('button', { name: /^ONLINE/i }).ariaSnapshot()
-  // NumberFlow exposes one accessibility text node per digit.
-  return Number(button.match(/ONLINE\s*([\d ]+)/i)?.[1]?.replace(/\D/g, '') ?? 0)
+  // NumberFlow splits digits into accessibility nodes and can expose transient digits while animating.
+  return Number(button.match(/ONLINE\s*(\d(?:\s*\d)?)"/i)?.[1]?.replace(/\D/g, '') ?? 0)
 }
 
-async function browserIceStates(context: BrowserContext) {
+async function openIceObserver(context: BrowserContext) {
   const page = await context.newPage()
-  try {
-    await page.goto('chrome://webrtc-internals/')
-    const moduleUrl = 'chrome://webrtc-internals/dump_creator.js'
-    return await page.evaluate(async (url) => {
-      const { peerConnectionDataStore } = await import(url)
-      type Connection = { toJSON(): { updateLog: { type: string; value: string }[] } }
-      const records = Object.values(peerConnectionDataStore) as Connection[]
-      const states = records.map((record) => {
-        const { updateLog } = record.toJSON()
-        return updateLog.findLast(({ type }) => type === 'oniceconnectionstatechange')?.value ?? 'unknown'
-      })
-      return Object.fromEntries(
-        [...new Set(states)].map((state) => [state, states.filter((item) => item === state).length])
-      )
-    }, moduleUrl)
-  } finally {
-    await page.close()
+  await page.goto('chrome://webrtc-internals/')
+  return page
+}
+
+async function traceTimers(context: BrowserContext) {
+  type TimerTraceEvent = {
+    name: string
+    pid: number
+    tid: number
+    args?: { data?: { timerId?: number; singleShot?: boolean } }
   }
+  const session = await context.browser()!.newBrowserCDPSession()
+  const active = new Map<string, boolean>()
+  const events = { installed: 0, fired: 0, removed: 0 }
+  session.on('Tracing.dataCollected', ({ value }) => {
+    for (const { name, pid, tid, args } of value as unknown as TimerTraceEvent[]) {
+      const data = args?.data
+      if (typeof data?.timerId !== 'number') continue
+      const key = `${pid}:${tid}:${data.timerId}`
+      if (name === 'TimerInstall') {
+        active.set(key, data.singleShot === true)
+        events.installed++
+      } else if (name === 'TimerFire' && active.has(key)) {
+        events.fired++
+        if (active.get(key)) active.delete(key)
+      } else if (name === 'TimerRemove' && active.delete(key)) {
+        events.removed++
+      }
+    }
+  })
+  const completed = new Promise<void>((resolveTrace) => session.once('Tracing.tracingComplete', () => resolveTrace()))
+  await session.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' })
+  return async () => {
+    await session.send('Tracing.end')
+    await completed
+    await session.detach()
+    return { ...events, unresolved: active.size }
+  }
+}
+
+async function browserIceStates(page: Page) {
+  return await page.evaluate(async (url) => {
+    const { peerConnectionDataStore } = await import(url)
+    type Update = { type: string; value: string }
+    type Connection = { toJSON(): { updateLog: Update[] } }
+    const states = ['new', 'checking', 'connecting', 'connected', 'completed', 'disconnected', 'failed', 'closed']
+    const records = Object.values(peerConnectionDataStore) as Connection[]
+    function summarize(eventType: string) {
+      const current: Record<string, number> = {}
+      const transitions: Record<string, number> = {}
+      for (const record of records) {
+        const { updateLog } = record.toJSON()
+        const observed = updateLog
+          .filter(({ type }) => type === eventType)
+          .map(({ value }) => value.replaceAll('"', ''))
+          .filter((state) => states.includes(state))
+        const last = observed.at(-1) ?? 'unknown'
+        current[last] = (current[last] ?? 0) + 1
+        for (const state of observed) transitions[state] = (transitions[state] ?? 0) + 1
+      }
+      return { current, transitions }
+    }
+    return {
+      connections: records.length,
+      ice: summarize('oniceconnectionstatechange'),
+      transport: summarize('onconnectionstatechange')
+    }
+  }, 'chrome://webrtc-internals/dump_creator.js')
 }
 
 test('real WebRTC reachability with independent participant profiles', async () => {
@@ -908,11 +1004,18 @@ test('real WebRTC reachability with independent participant profiles', async () 
   try {
     for (const count of levels) {
       const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
+      const iceObservers: Page[] = []
       const site = `participants-${count}`
       const canFillMesh = count <= 33
       try {
         console.log(`Opening ${count} independent browser profiles`)
-        for (let index = 0; index < count; index++) profiles.push(await openProfile(`load-${index}`))
+        for (let index = 0; index < count; index++) {
+          const profile = await openProfile(`load-${index}`, { reduceMotion: !canFillMesh })
+          profiles.push(profile)
+          if (process.env.GHOSTCHAT_MATRIX_ICE === '1') {
+            iceObservers.push(await openIceObserver(profile.context))
+          }
+        }
         const before = await processSample(profiles)
         const started = Date.now()
         await Promise.all(profiles.map(({ page }) => openWidget(page, site)))
@@ -978,16 +1081,8 @@ test('real WebRTC reachability with independent participant profiles', async () 
         )
         const matrix = await readMatrix()
         const after = await processSample(profiles)
-        const ice = []
-        if (process.env.GHOSTCHAT_MATRIX_ICE === '1') {
-          for (const { context } of profiles) {
-            try {
-              ice.push(await browserIceStates(context))
-            } catch {
-              ice.push(null)
-            }
-          }
-        }
+        const readIce = () => Promise.all(iceObservers.map((page) => browserIceStates(page).catch(() => null)))
+        const ice = await readIce()
         const ownMessages = matrix.filter((row, index) => row[index].copies === 1).length
         const missing = matrix.reduce(
           (total, row, receiver) =>
@@ -1058,6 +1153,7 @@ test('real WebRTC reachability with independent participant profiles', async () 
           sockets,
           signalingCounts,
           ice,
+          iceAfterRecovery: reconnected ? await readIce() : [],
           before,
           after,
           cpuPercentDuringRun:
@@ -1071,9 +1167,37 @@ test('real WebRTC reachability with independent participant profiles', async () 
         expect.soft(acked.filter(Boolean), 'Each sender received an application ACK').toHaveLength(count)
         expect.soft(duplicates, 'Duplicate persisted messages').toBe(0)
         expect.soft(Math.max(...beforeDeliveryOnline), '32 remote sessions plus self').toBeLessThanOrEqual(33)
+        expect.soft(Math.min(...beforeDeliveryOnline), 'Each profile retained an identified peer').toBeGreaterThan(1)
         if (canFillMesh) {
           expect.soft(missing, `Missing all-to-all deliveries with ${count} profiles`).toBe(0)
           expect.soft(reconnected, 'Full mesh and delivery after isolated socket interruption').toBe(true)
+        }
+        if (count === 33 && process.env.GHOSTCHAT_MATRIX_LATE_JOIN === '1') {
+          const late = await openProfile('load-late', { reduceMotion: true })
+          try {
+            await openWidget(late.page, site)
+            await expect(late.page.getByText('P2P Waiting Peer', { exact: true })).toBeVisible()
+            const online = await onlineCounts()
+            expect(online).toEqual(Array(count).fill(count))
+            const existingMessage = 'established mesh after late join'
+            await sendText(profiles[0].page, existingMessage)
+            await expect
+              .poll(() =>
+                Promise.all(profiles.map(({ options }) => messagesInStorage(options, site, historyKey))).then((lists) =>
+                  lists.map((list) => list.filter((body) => body === existingMessage).length)
+                )
+              )
+              .toEqual(Array(count).fill(1))
+            const lateMessage = 'over-cap local message'
+            await sendText(late.page, lateMessage)
+            await expect(
+              late.page.locator('[data-message-id]').filter({ hasText: lateMessage }).getByText('Local only')
+            ).toBeVisible()
+            await expect(late.page.getByText(existingMessage, { exact: true })).toHaveCount(0)
+            console.log('Late join at capacity retained all 33 existing recipients and reported local-only delivery')
+          } finally {
+            await late.close()
+          }
         }
       } finally {
         await Promise.all(profiles.map(({ close }) => close()))
@@ -1292,11 +1416,18 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await row(b.page, 'parity formatted').getByRole('button', { name: 'Reply' }).click()
       await expect(b.page.getByText('Replying to parity-alice', { exact: true })).toBeVisible()
       const reply = b.page.locator('ghost-chat textarea')
-      await reply.pressSequentially('@a')
-      await expect(b.page.getByText('parity-alice', { exact: true }).last()).toBeVisible()
+      await reply.pressSequentially('reply fixture @a', { delay: 40 })
+      const suggestion = b.page
+        .locator('ghost-chat .fixed[class*="-translate-y-full"]')
+        .getByText('parity-alice', { exact: true })
+      await expect(suggestion).toBeInViewport()
+      // The editor measures its selection and positions the suggestions during idle callbacks.
+      await b.page.evaluate(() => new Promise<void>((resolve) => requestIdleCallback(() => resolve())))
       await reply.press('Enter')
-      await expect(reply).toHaveValue(/@parity-alice/)
-      await reply.pressSequentially('reply fixture')
+      await expect(reply).toHaveValue('reply fixture @parity-alice ')
+      await expect
+        .poll(() => reply.evaluate((element: HTMLTextAreaElement) => element.selectionStart === element.value.length))
+        .toBe(true)
       await reply.press('Enter')
       await expect
         .poll(async () =>
@@ -1338,7 +1469,8 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await expect.poll(() => externalRequests).toBe(1)
       await image.close()
     })
-    await test.step('Danmaku and background away state', async () => {
+    await test.step('Danmaku', async () => {
+      await b.options.locator('input[type=file]').setInputFiles(png)
       await b.options.getByRole('checkbox', { name: 'Enable Danmaku' }).check()
       await b.options.getByRole('button', { name: 'Save', exact: true }).click()
       await expect
@@ -1355,16 +1487,18 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await sendText(a.page, 'parity danmaku')
       await expect(row(b.page, 'parity danmaku')).toHaveCount(1)
       await expect(b.page.getByText('parity danmaku', { exact: true })).toHaveCount(2)
-      await b.options.bringToFront()
-      await expect.poll(() => b.page.evaluate(() => document.hidden)).toBe(true)
-      await a.page.getByRole('button', { name: /^ONLINE/i }).focus()
-      await expect(a.page.getByText('(Away)', { exact: true })).toBeVisible({ timeout: 35_000 })
-      await b.page.bringToFront()
-      await expect(a.page.getByText('(Away)', { exact: true })).toHaveCount(0)
     })
     await test.step('Ghost Town actions and suggested room navigation', async () => {
       await b.options.getByRole('checkbox', { name: 'Share site activity in Global' }).check()
       await b.options.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect
+        .poll(() =>
+          b.options.evaluate(async () => {
+            const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+            return (await chrome.storage.sync.get('GHOST_CHAT_USER_INFO')).GHOST_CHAT_USER_INFO?.shareDomainActivity
+          })
+        )
+        .toBe(true)
       await openWidget(b.page, 'parity-active')
       await openWidget(a.page, 'parity-empty')
       await expect(a.page.getByText('Active Rooms', { exact: true })).toBeVisible()
@@ -1395,6 +1529,32 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await a.page.getByRole('button', { name: /Join Global Lobby/ }).click()
       await expect(a.page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'true')
     })
+  } finally {
+    await Promise.all([a.close(), b.close()])
+    await signaling.close()
+  }
+})
+
+test('away presence appears after browser inactivity and clears on interaction', async () => {
+  test.skip(process.env.GHOSTCHAT_PARITY !== '1', 'Explicit browser feature acceptance')
+  test.setTimeout(345_000)
+  const signaling = await startSignaling(port)
+  const a = await openProfile('away-sender')
+  const b = await openProfile('away-observer')
+  try {
+    await Promise.all([openWidget(a.page, 'away'), openWidget(b.page, 'away')])
+    await expect(b.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    const composer = a.page.locator('ghost-chat textarea')
+    await composer.click()
+    const started = Date.now()
+    const presence = b.page.getByRole('button', { name: /^ONLINE/i })
+    await presence.focus()
+    const away = b.page.getByText('(Away)', { exact: true })
+    await expect(away).toHaveCount(0)
+    await expect(away).toBeVisible({ timeout: 315_000 })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(299_000)
+    await composer.click()
+    await expect(away).toHaveCount(0)
   } finally {
     await Promise.all([a.close(), b.close()])
     await signaling.close()
@@ -1456,5 +1616,44 @@ test('browser freeze and service worker restart preserve recovery and history', 
   } finally {
     await Promise.all([a.close(), b.close()])
     await signaling.close()
+  }
+})
+
+test('unanswered history requests show a recoverable state and retain the saved record', async () => {
+  test.skip(process.env.GHOSTCHAT_LIFECYCLE !== '1', 'Explicit background failure test')
+  test.setTimeout(90_000)
+  const signaling = await startSignaling(port)
+  const profile = await openProfile('history-timeout')
+  const site = 'history-timeout'
+  const key = 'GHOST_CHAT_MESSAGE_LIST'
+  const message = 'history to retain'
+  try {
+    await openWidget(profile.page, site)
+    await expect(profile.page.getByText('P2P Waiting Peer', { exact: true })).toBeVisible()
+    await sendText(profile.page, message)
+    await expect.poll(() => messagesInStorage(profile.options, site, key)).toContain(message)
+    await profile.worker.evaluate((historyKey) => {
+      const get = IDBObjectStore.prototype.get
+      IDBObjectStore.prototype.get = function (key) {
+        if (key === historyKey) return {} as IDBRequest
+        return get.call(this, key)
+      }
+    }, `https://${site}.ghostchat-test.example:${key}`)
+    await profile.page.reload()
+    await expect(
+      profile.page.getByText('Chat history unavailable. Reload this page to retry.', { exact: true })
+    ).toBeVisible({ timeout: 40_000 })
+    expect(await messagesInStorage(profile.options, site, key)).toContain(message)
+    const cdp = await profile.context.newCDPSession(profile.page)
+    await cdp.send('ServiceWorker.enable')
+    await cdp.send('ServiceWorker.stopAllWorkers')
+    await cdp.detach()
+    await profile.page.reload()
+    await expect(profile.page.getByText(message, { exact: true })).toHaveCount(1)
+    await expect(
+      profile.page.getByText('Chat history unavailable. Reload this page to retry.', { exact: true })
+    ).toHaveCount(0)
+  } finally {
+    await Promise.all([profile.close(), signaling.close()])
   }
 })

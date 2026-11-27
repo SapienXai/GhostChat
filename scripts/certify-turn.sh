@@ -42,4 +42,9 @@ else
     coturn/coturn:4.7.0 --listening-ip=0.0.0.0 --no-dtls "${turn_args[@]}" >/dev/null
 fi
 
-GHOSTCHAT_TURN_FILE="$turn_dir/runtime.json" pnpm test:e2e -g 'relay-only'
+export GHOSTCHAT_TURN_FILE="$turn_dir/runtime.json"
+if [[ "${GHOSTCHAT_FIXTURE_EXACT:-}" == 1 ]]; then
+  pnpm exec playwright test -g 'relay-only'
+else
+  pnpm test:e2e -g 'relay-only'
+fi

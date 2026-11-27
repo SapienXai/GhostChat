@@ -19,11 +19,10 @@ import {
   type AwayMessage,
   type SyncHistoryMessage,
   type SyncUserMessage,
-  type RoomUser,
-  type ChatConnectionState
+  type RoomUser
 } from './protocol/chat'
 import { sharedRoomInfo } from '@/utils/sharedSiteInfo'
-import type { DeliveryUpdate } from './impls/RoomTransport'
+import type { DeliveryUpdate, RoomStatus } from './impls/RoomTransport'
 import { getCurrentDomainRoomId, parseRoomId, toTransportRoomId } from '@/utils/roomRouting'
 
 export { MessageType }
@@ -93,9 +92,9 @@ const ChatRoomDomain = Remesh.domain({
       }
     })
 
-    const ConnectionStateState = domain.state<ChatConnectionState>({
+    const ConnectionStateState = domain.state<RoomStatus>({
       name: 'Room.ConnectionStateState',
-      default: 'disconnected'
+      default: 'offline'
     })
 
     const ConnectionStateQuery = domain.query({
@@ -215,7 +214,7 @@ const ChatRoomDomain = Remesh.domain({
 
     const SetConnectionStateCommand = domain.command({
       name: 'Room.SetConnectionStateCommand',
-      impl: (_, state: ChatConnectionState) => {
+      impl: (_, state: RoomStatus) => {
         return [ConnectionStateState().new(state)]
       }
     })
@@ -261,7 +260,6 @@ const ChatRoomDomain = Remesh.domain({
               })
             : null,
           shouldCreateJoinPrompt ? MarkPresencePromptCommand({ userId, localRoomId }) : null,
-          SetConnectionStateCommand('connecting'),
           JoinRoomEvent(chatRoomExtern.roomId),
           null
         ]
@@ -306,7 +304,6 @@ const ChatRoomDomain = Remesh.domain({
             type: 'delete',
             user: { peerId: chatRoomExtern.peerId, joinTime: Date.now(), userId, username, userAvatar }
           }),
-          SetConnectionStateCommand('disconnected'),
           JoinStatusModule.command.SetInitialCommand(),
           LeaveRoomEvent(chatRoomExtern.roomId),
           SelfLeaveRoomEvent(chatRoomExtern.roomId)
@@ -360,7 +357,6 @@ const ChatRoomDomain = Remesh.domain({
           ActiveLocalRoomIdState().new(parsedRoomId.roomId),
           ApplyRoomScopeCommand('local'),
           ReplyTargetState().new(null),
-          shouldReconnect ? SetConnectionStateCommand('connecting') : null,
           shouldReconnect ? JoinStatusModule.command.SetInitialCommand() : null,
           shouldReconnect
             ? UserListState().new(get(UserListQuery()).filter((user) => user.peerIds.includes(chatRoomExtern.peerId)))
@@ -738,11 +734,7 @@ const ChatRoomDomain = Remesh.domain({
           unsubscribe()
         ).pipe(
           map((roomId) => {
-            return [
-              SetConnectionStateCommand('connected'),
-              JoinStatusModule.command.SetFinishedCommand(),
-              SelfJoinRoomEvent(roomId)
-            ]
+            return [JoinStatusModule.command.SetFinishedCommand(), SelfJoinRoomEvent(roomId)]
           })
         )
         return onReady$
@@ -983,28 +975,21 @@ const ChatRoomDomain = Remesh.domain({
     })
 
     domain.effect({
-      name: 'Room.OnErrorEffect',
-      impl: () => {
-        const onRoomError$ = fromEventPattern<Error>(chatRoomExtern.onError, (_, unsubscribe: () => void) =>
-          unsubscribe()
-        ).pipe(
-          map((error) => {
-            const message = error.message.toLowerCase()
-            const transientConnectionErrorPatterns = [
-              'connection is not established yet',
-              'room not joined',
-              'cannot send message'
-            ]
-            const isTransientConnectionError = transientConnectionErrorPatterns.some((pattern) =>
-              message.includes(pattern)
-            )
-            return isTransientConnectionError
-              ? [OnErrorEvent(error)]
-              : [SetConnectionStateCommand('error'), OnErrorEvent(error)]
-          })
+      name: 'Room.OnStatusEffect',
+      impl: () =>
+        fromEventPattern<RoomStatus>(chatRoomExtern.onStatus, (_, off: () => void) => off()).pipe(
+          map((status) => [
+            SetConnectionStateCommand(status),
+            status === 'joined' || status === 'peer-ready'
+              ? JoinStatusModule.command.SetFinishedCommand()
+              : JoinStatusModule.command.SetInitialCommand()
+          ])
         )
-        return onRoomError$
-      }
+    })
+
+    domain.effect({
+      name: 'Room.OnErrorEffect',
+      impl: () => fromEventPattern<Error>(chatRoomExtern.onError, (_, off: () => void) => off()).pipe(map(OnErrorEvent))
     })
 
     return {

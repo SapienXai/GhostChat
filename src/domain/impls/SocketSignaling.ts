@@ -75,12 +75,18 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
 
   acquire() {
     this.users += 1
-    if (this.users === 1) this.connect()
+    if (this.users !== 1) return
+    globalThis.addEventListener?.('online', this.resume)
+    globalThis.addEventListener?.('offline', this.pause)
+    this.resume()
   }
 
   release() {
+    if (!this.users) return
     this.users -= 1
     if (this.users === 0) {
+      globalThis.removeEventListener?.('online', this.resume)
+      globalThis.removeEventListener?.('offline', this.pause)
       clearTimeout(this.timer)
       this.attempts = 0
       this.stateValue = 'disconnected'
@@ -94,6 +100,19 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
 
   join(roomId: string, metadata?: string) {
     if (this.state === 'ready' && this.socket.connected) this.socket.emit('join', roomId, metadata)
+  }
+
+  private resume = () => {
+    if (!this.users || this.state !== 'disconnected' || globalThis.navigator?.onLine === false) return
+    clearTimeout(this.timer)
+    this.connect()
+  }
+
+  private pause = () => {
+    clearTimeout(this.timer)
+    this.stateValue = 'disconnected'
+    this.socket.disconnect()
+    this.emit('disconnect')
   }
 
   private connect() {
@@ -113,7 +132,7 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
     const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.attempts++, 5))
     this.timer = setTimeout(
       () => {
-        if (this.users) this.connect()
+        this.resume()
       },
       delay * (0.75 + 0.25 * Math.random())
     )

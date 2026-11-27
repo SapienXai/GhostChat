@@ -4,8 +4,9 @@ import type { InSignalMessage, Signaling, SignalingEvents } from '@rtco/client'
 import { EventEmitter } from 'eventemitter3'
 import SocketSignaling from './SocketSignaling'
 
-const MAX_ROOM_PEERS = 32
+export const MAX_ROOM_PEERS = 32
 const MAX_PENDING_ICE_CANDIDATES = 32
+const NEGOTIATION_TIMEOUT_MS = 15_000
 const VALID_PEER_ID = /^[a-zA-Z0-9_-]{1,80}$/
 
 // Scope Artico's listeners and ICE buffers to a single room lifetime.
@@ -16,10 +17,10 @@ class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
       id?: string
       candidates: InSignalMessage[]
       timer?: ReturnType<typeof setTimeout>
-      ready: boolean
-      started?: boolean
+      started: boolean
     }
   >()
+  onTimeout?: (peerId: string) => void
 
   constructor(
     private readonly transport: SocketSignaling,
@@ -42,6 +43,7 @@ class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
     this.transport.off('signal', this.onSignal)
     for (const session of this.sessions.values()) clearTimeout(session.timer)
     this.sessions.clear()
+    this.onTimeout = undefined
     this.removeAllListeners()
   }
 
@@ -50,7 +52,14 @@ class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
     const existing = this.sessions.get(peerId)
     if (existing) return existing
     if (this.sessions.size >= MAX_ROOM_PEERS) return
-    const session = { candidates: [], ready: false }
+    const session = {
+      candidates: [],
+      started: false,
+      timer: setTimeout(() => {
+        this.forget(peerId)
+        this.onTimeout?.(peerId)
+      }, NEGOTIATION_TIMEOUT_MS)
+    }
     this.sessions.set(peerId, session)
     return this.sessions.get(peerId)
   }
@@ -63,33 +72,24 @@ class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
 
   private onSignal = (message: InSignalMessage) => {
     if (!message.session.startsWith(`room:${this.roomId}:call:`)) return
-    const existing = this.sessions.has(message.source)
     const session = this.reserve(message.source)
     if (!session || (session.id && session.id !== message.session)) return
     session.id = message.session
-    if (!existing) this.expire(message.source)
-    if (message.signal.type === 'candidate' && !session.ready) {
+    if (message.signal.type === 'candidate' && !session.started) {
       if (session.candidates.length < MAX_PENDING_ICE_CANDIDATES) session.candidates.push(message)
       return
     }
+    if (!session.started && (message.signal.type !== 'sdp' || message.signal.data.type !== 'offer')) return
     session.started = true
     this.emit('signal', message)
-    if (message.signal.type === 'sdp' && !session.ready) {
-      clearTimeout(session.timer)
-      // Artico starts applying the remote description asynchronously.
-      session.timer = setTimeout(() => {
-        session.ready = true
-        for (const candidate of session.candidates.splice(0)) this.emit('signal', candidate)
-      }, 150)
-    }
+    for (const candidate of session.candidates.splice(0)) this.emit('signal', candidate)
   }
 
-  private expire(peerId: string) {
+  negotiated(peerId: string) {
     const session = this.sessions.get(peerId)
-    if (session)
-      session.timer = setTimeout(() => {
-        if (!session.started) this.forget(peerId)
-      }, 15_000)
+    if (!session) return
+    clearTimeout(session.timer)
+    session.timer = undefined
   }
 
   forget(peerId: string) {
@@ -126,6 +126,8 @@ export default class Peer extends SocketSignaling {
         rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
       })
       const room = artico.join(roomId)
+      signaling.onTimeout = (peerId) => room.closePeer(peerId)
+      room.on('join', (peerId) => signaling.negotiated(peerId))
       room.on('leave', (peerId) => signaling.forget(peerId))
       return {
         room,

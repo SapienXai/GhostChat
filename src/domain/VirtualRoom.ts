@@ -23,7 +23,7 @@ import {
 } from './protocol/virtual'
 import { getSiteStats, pruneSnapshots } from './protocol/siteStats'
 import { sharedSiteInfo } from '@/utils/sharedSiteInfo'
-import type { Delivery, DeliveryUpdate } from './impls/RoomTransport'
+import type { Delivery, DeliveryUpdate, RoomStatus } from './impls/RoomTransport'
 import ChatRoomDomain from '@/domain/ChatRoom'
 import { getCurrentDomainRoomId } from '@/utils/roomRouting'
 import { GLOBAL_MESSAGE_LIST_STORAGE_KEY, WEB_RTC_MAX_MESSAGE_SIZE } from '@/constants/config'
@@ -764,12 +764,34 @@ const VirtualRoomDomain = Remesh.domain({
       }
     })
 
+    const ConnectionState = domain.state<RoomStatus>({ name: 'Room.ConnectionState', default: 'offline' })
+    const ConnectionStateQuery = domain.query({
+      name: 'Room.ConnectionStateQuery',
+      impl: ({ get }) => get(ConnectionState())
+    })
+    const SetConnectionStateCommand = domain.command({
+      name: 'Room.SetConnectionStateCommand',
+      impl: (_, status: RoomStatus) => [
+        ConnectionState().new(status),
+        status === 'joined' || status === 'peer-ready'
+          ? JoinStatusModule.command.SetFinishedCommand()
+          : JoinStatusModule.command.SetInitialCommand()
+      ]
+    })
+    domain.effect({
+      name: 'Room.OnStatusEffect',
+      impl: () =>
+        fromEventPattern<RoomStatus>(virtualRoomExtern.onStatus, (_, off: () => void) => off()).pipe(
+          map(SetConnectionStateCommand)
+        )
+    })
+
     domain.effect({
       name: 'Room.OnErrorEffect',
       impl: () => {
         const onRoomError$ = fromEventPattern<Error>(virtualRoomExtern.onError, (_, unsubscribe: () => void) =>
           unsubscribe()
-        ).pipe(map((error) => [JoinStatusModule.command.SetInitialCommand(), OnErrorEvent(error)]))
+        ).pipe(map(OnErrorEvent))
         return onRoomError$
       }
     })
@@ -782,6 +804,7 @@ const VirtualRoomDomain = Remesh.domain({
     return {
       query: {
         PeerIdQuery,
+        ConnectionStateQuery,
         UserListQuery,
         SiteStatsQuery,
         GlobalTextMessageListQuery,

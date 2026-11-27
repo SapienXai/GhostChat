@@ -16,6 +16,7 @@ export const VirtualRoomImpl = VirtualRoomExtern.impl({
   sendMessage: transport.sendMessage,
   onDelivery: transport.onDelivery,
   onMessage: transport.onMessage,
+  onStatus: transport.onStatus,
   onReady: transport.onReady,
   onJoinRoom: transport.onJoinRoom,
   onLeaveRoom: transport.onLeaveRoom,

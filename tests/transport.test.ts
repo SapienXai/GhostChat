@@ -21,6 +21,7 @@ class TestPeer extends EventEmitter {
   state = 'ready'
   rooms: TestRoom[] = []
   users = 0
+  failures = 0
   acquire() {
     this.users++
   }
@@ -28,6 +29,7 @@ class TestPeer extends EventEmitter {
     this.users--
   }
   openRoom(id: string) {
+    if (this.failures-- > 0) throw new Error('Local room creation failed')
     const room = new TestRoom(id)
     this.rooms.push(room)
     return { room: room as unknown as Room, close: () => {} }
@@ -69,6 +71,7 @@ test('room switches cancel stale pending sends and acknowledgements are scoped t
   transport.joinRoom()
   const oldRoom = peer.rooms[0]
   oldRoom.emit('join', 'remote-peer')
+  oldRoom.emit('message', packet('presence', presence), 'remote-peer')
   const message = { ...text, peerId: 'local-peer' }
   assert.equal(transport.sendMessage(message, undefined, true), 'sending')
   const { packetId } = JSON.parse(oldRoom.sent[0].data)
@@ -85,5 +88,69 @@ test('room switches cancel stale pending sends and acknowledgements are scoped t
   peer.emit('disconnect')
   peer.emit('connect')
   assert.equal(peer.rooms[2].id, 'room-b')
+  transport.leaveRoom()
+})
+
+test('signaling-ready transport retries local room creation and an unexpected room close', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const peer = new TestPeer()
+  peer.failures = 2
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'room-a', parseChatMessage)
+  const states: string[] = []
+  transport.onStatus((state) => states.push(state))
+  transport.joinRoom()
+  assert.equal(states.at(-1), 'reconnecting')
+  context.mock.timers.tick(500)
+  assert.equal(peer.rooms.length, 0)
+  context.mock.timers.tick(1000)
+  assert.equal(states.at(-1), 'joined')
+  const first = peer.rooms[0]
+  first.emit('join', 'remote-peer')
+  assert.equal(states.at(-1), 'joined')
+  first.emit('message', packet('presence', presence), 'remote-peer')
+  assert.equal(states.at(-1), 'peer-ready')
+  first.emit('close')
+  assert.equal(first.listenerCount('message'), 0)
+  assert.equal(states.at(-1), 'reconnecting')
+  context.mock.timers.tick(500)
+  assert.equal(peer.rooms.length, 2)
+  assert.equal(states.at(-1), 'joined')
+  peer.rooms[1].emit('close')
+  transport.leaveRoom()
+  context.mock.timers.tick(60_000)
+  assert.equal(peer.rooms.length, 2)
+  assert.equal(states.at(-1), 'offline')
+})
+
+test('a lost ACK retries the same envelope and late or duplicate ACKs cannot change terminal state', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const peer = new TestPeer()
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'room-a', parseChatMessage)
+  const states: string[] = []
+  transport.onDelivery(({ state }) => states.push(state))
+  transport.joinRoom()
+  const room = peer.rooms[0]
+  for (const id of ['remote-peer', 'other-peer']) {
+    room.emit('join', id)
+    room.emit('message', packet('presence', { ...presence, peerId: id, userId: id }), id)
+  }
+  assert.equal(transport.sendMessage({ ...text, peerId: peer.id }, undefined, true), 'sending')
+  const first = room.sent[0].data
+  const ack = JSON.stringify({ ack: JSON.parse(first).packetId })
+  context.mock.timers.tick(900)
+  assert.deepEqual(
+    room.sent.map(({ data }) => data),
+    [first, first, first, first]
+  )
+  room.emit('message', ack, 'other-peer')
+  room.emit('message', ack, 'remote-peer')
+  context.mock.timers.tick(20_000)
+  assert.deepEqual(states, ['acknowledged'])
+  assert.equal(room.sent.length, 4)
+  assert.equal(transport.sendMessage({ ...text, peerId: peer.id }, undefined, true), 'sending')
+  const late = JSON.stringify({ ack: JSON.parse(room.sent.at(-1)!.data).packetId })
+  room.emit('close')
+  room.emit('message', late, 'remote-peer')
+  assert.deepEqual(states, ['acknowledged', 'unconfirmed'])
   transport.leaveRoom()
 })

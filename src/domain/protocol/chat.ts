@@ -79,7 +79,6 @@ export type RoomMessage =
   | AwayMessage
 
 export type RoomUser = MessageUser & { peerIds: string[]; joinTime: number }
-export type ChatConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error'
 
 const MessageUserSchema = {
   userId: Identifier,

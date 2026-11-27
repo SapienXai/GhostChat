@@ -37,6 +37,7 @@ const chatRoom: ChatRoom = {
   sendMessage: transport.sendMessage,
   onDelivery: transport.onDelivery,
   onMessage: transport.onMessage,
+  onStatus: transport.onStatus,
   onReady: transport.onReady,
   onJoinRoom: transport.onJoinRoom,
   onLeaveRoom: transport.onLeaveRoom,

@@ -1,5 +1,5 @@
 import { Remesh } from 'remesh'
-import type { Delivery, DeliveryUpdate, Unsubscribe } from '../impls/RoomTransport'
+import type { Delivery, DeliveryUpdate, RoomStatus, Unsubscribe } from '../impls/RoomTransport'
 import type { RoomMessage } from '@/domain/VirtualRoom'
 
 export interface VirtualRoom {
@@ -7,6 +7,7 @@ export interface VirtualRoom {
   readonly roomId: string
   joinRoom: () => void
   sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean) => Delivery
+  onStatus: (callback: (status: RoomStatus) => void) => Unsubscribe
   onReady: (callback: (roomId: string) => void) => Unsubscribe
   onDelivery: (callback: (update: DeliveryUpdate) => void) => Unsubscribe
   onMessage: (callback: (message: RoomMessage) => void) => Unsubscribe
@@ -26,6 +27,7 @@ export const VirtualRoomExtern = Remesh.extern<VirtualRoom>({
     sendMessage: () => {
       throw new Error('"sendMessage" not implemented.')
     },
+    onStatus: () => () => {},
     onReady: () => {
       throw new Error('onReady not implemented.')
     },

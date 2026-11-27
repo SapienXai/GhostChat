@@ -33,9 +33,11 @@ const Header: FC = () => {
   const chatUserList = useRemeshQuery(chatRoomDomain.query.UserListQuery())
   const virtualUserList = useRemeshQuery(virtualRoomDomain.query.UserListQuery())
   const awayUsers = useRemeshQuery(chatRoomDomain.query.AwayUsersQuery())
-  const connectionState = useRemeshQuery(chatRoomDomain.query.ConnectionStateQuery())
+  const localConnection = useRemeshQuery(chatRoomDomain.query.ConnectionStateQuery())
+  const globalConnection = useRemeshQuery(virtualRoomDomain.query.ConnectionStateQuery())
   const roomScope = useRemeshQuery(chatRoomDomain.query.RoomScopeQuery())
   const isGlobalScope = roomScope === 'global'
+  const connectionState = isGlobalScope ? globalConnection : localConnection
   const localHumanOnlineCount = chatUserList.length
   const globalHumanOnlineCount = virtualUserList.length
   const displayHumanOnlineCount = isGlobalScope ? globalHumanOnlineCount : localHumanOnlineCount
@@ -112,24 +114,15 @@ const Header: FC = () => {
         : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
   const contextualSignals = riskAssessment.reasons.filter((reason) => reason.impact === 0).length
   const negativeSignals = riskAssessment.reasons.filter((reason) => reason.impact < 0).length
-  const connectionDotClass =
-    connectionState === 'connected'
-      ? 'bg-emerald-500'
-      : connectionState === 'connecting'
-        ? 'bg-amber-500'
-        : connectionState === 'error'
-          ? 'bg-rose-500'
-          : 'bg-slate-400'
-  const connectionLabel =
-    connectionState === 'connected'
-      ? displayHumanOnlineCount > 1
-        ? 'P2P Ready'
-        : 'P2P Waiting Peer'
-      : connectionState === 'connecting'
-        ? 'P2P Connecting'
-        : connectionState === 'error'
-          ? 'P2P Error'
-          : 'P2P Offline'
+  const [connectionLabel, connectionDotClass] = {
+    offline: ['P2P Offline', 'bg-slate-400'],
+    connecting: ['P2P Connecting', 'bg-amber-500'],
+    'signaling-ready': ['P2P Joining Room', 'bg-amber-500'],
+    joined: ['P2P Waiting Peer', 'bg-amber-500'],
+    'peer-ready': ['P2P Ready', 'bg-emerald-500'],
+    reconnecting: ['P2P Reconnecting', 'bg-amber-500'],
+    failed: ['P2P Connection Failed', 'bg-rose-500']
+  }[connectionState]
   const renderSimulatedGroup = (label: string, characters: SimulatedPresenceCharacter[]) => (
     <div className="rounded-md border border-black/5 bg-white/35 dark:border-white/10 dark:bg-slate-900/35">
       <div className="flex items-center justify-between px-2 py-1 text-[9px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-200">

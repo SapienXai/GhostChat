@@ -8,6 +8,14 @@ import { safePeerAvatar } from '../../utils/sharedSiteInfo'
 export type Delivery = 'sending' | 'acknowledged' | 'local' | 'unconfirmed'
 export type DeliveryUpdate = { id: string; state: Delivery }
 export type Unsubscribe = () => void
+export type RoomStatus =
+  | 'offline'
+  | 'connecting'
+  | 'signaling-ready'
+  | 'joined'
+  | 'peer-ready'
+  | 'reconnecting'
+  | 'failed'
 type Packet = {
   type: string
   id: string
@@ -25,6 +33,7 @@ interface Events<T> {
   leave: (peerId: string) => void
   error: (error: Error) => void
   delivery: (update: DeliveryUpdate) => void
+  status: (status: RoomStatus) => void
 }
 
 interface Pending {
@@ -41,6 +50,9 @@ export class RoomTransport<T extends Packet> {
   private readonly events = new EventEmitter<Events<T>>()
   private active?: { room: Room; close: () => void }
   private requested = false
+  private status: RoomStatus = 'offline'
+  private retry?: ReturnType<typeof setTimeout>
+  private attempts = 0
   private readonly readyPeers = new Set<string>()
   private readonly accepted = new Set<string>()
   private readonly identities = new Map<string, string>()
@@ -60,6 +72,7 @@ export class RoomTransport<T extends Packet> {
   joinRoom = () => {
     if (this.requested) return
     this.requested = true
+    this.setStatus(this.online ? 'connecting' : 'offline')
     this.peer.on('connect', this.connect)
     this.peer.on('disconnect', this.onDisconnect)
     this.peer.on('error', this.onPeerError)
@@ -68,6 +81,8 @@ export class RoomTransport<T extends Packet> {
   }
 
   switchRoom() {
+    this.cancelRecovery()
+    this.attempts = 0
     this.closeRoom()
     if (this.requested && this.peer.state === 'ready') this.connect()
   }
@@ -75,11 +90,53 @@ export class RoomTransport<T extends Packet> {
   leaveRoom = () => {
     if (!this.requested) return
     this.requested = false
+    this.cancelRecovery()
+    this.attempts = 0
     this.closeRoom()
+    this.setStatus('offline')
     this.peer.off('connect', this.connect)
     this.peer.off('disconnect', this.onDisconnect)
     this.peer.off('error', this.onPeerError)
     this.peer.release()
+  }
+
+  onStatus = (callback: Events<T>['status']) => {
+    this.events.on('status', callback)
+    callback(this.status)
+    return () => {
+      this.events.off('status', callback)
+    }
+  }
+
+  private setStatus(status: RoomStatus) {
+    if (this.status === status) return
+    this.status = status
+    this.events.emit('status', status)
+  }
+
+  private get online() {
+    return globalThis.navigator?.onLine !== false
+  }
+
+  private cancelRecovery() {
+    clearTimeout(this.retry)
+    this.retry = undefined
+  }
+
+  private recover() {
+    if (!this.requested || this.retry || this.peer.state !== 'ready') return
+    if (this.attempts >= 5) {
+      this.setStatus(this.active ? 'joined' : 'failed')
+      return
+    }
+    this.setStatus('reconnecting')
+    const wait = Math.min(8_000, 500 * 2 ** this.attempts++)
+    this.retry = setTimeout(() => {
+      this.retry = undefined
+      if (this.identities.size) return
+      this.closeRoom()
+      this.connect()
+    }, wait)
   }
 
   onReady = (callback: Events<T>['ready']) => {
@@ -125,7 +182,9 @@ export class RoomTransport<T extends Packet> {
     const parsed = this.parse(message)
     if (!parsed) return 'unconfirmed'
     const room = this.active?.room
-    const targets = (target == null ? [...this.readyPeers] : [target].flat()).filter((id) => this.readyPeers.has(id))
+    const targets = (target == null ? [...this.readyPeers] : [target].flat()).filter(
+      (id) => this.readyPeers.has(id) && (!confirm || this.identities.has(id))
+    )
     const packetId = nanoid()
     const wire = JSON.stringify({ packetId, message: parsed })
     if (!withinWireLimit(wire) || (confirm && this.pending.size >= MAX_PENDING)) return 'unconfirmed'
@@ -165,11 +224,13 @@ export class RoomTransport<T extends Packet> {
   }
 
   private connect = () => {
-    if (this.active || !this.requested) return
+    if (this.active || !this.requested || this.peer.state !== 'ready') return
+    this.setStatus('signaling-ready')
     try {
       this.active = this.peer.openRoom(this.currentRoomId())
     } catch {
       this.events.emit('error', new Error('Could not join chat room'))
+      this.recover()
       return
     }
     const { room } = this.active
@@ -184,7 +245,14 @@ export class RoomTransport<T extends Packet> {
     room.on('leave', (id) => {
       if (this.active?.room !== room) return
       this.removePeer(id)
+      if (!this.readyPeers.size) this.recover()
     })
+    room.on('close', () => {
+      if (this.active?.room !== room) return
+      this.closeRoom()
+      this.recover()
+    })
+    this.setStatus('joined')
     this.events.emit('ready', room.id)
   }
 
@@ -200,7 +268,8 @@ export class RoomTransport<T extends Packet> {
       const envelope = JSON.parse(raw)
       if (!envelope || typeof envelope !== 'object') return
       if (typeof envelope.ack === 'string') {
-        if (this.pending.get(envelope.ack)?.targets.has(sender)) this.finish(envelope.ack, 'acknowledged')
+        if (this.identities.has(sender) && this.pending.get(envelope.ack)?.targets.has(sender))
+          this.finish(envelope.ack, 'acknowledged')
         return
       }
       if (typeof envelope.packetId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(envelope.packetId)) return
@@ -209,10 +278,11 @@ export class RoomTransport<T extends Packet> {
 
       const key = `${sender}:${envelope.packetId}`
       if (!this.accepted.has(key)) {
+        this.events.emit('message', message)
         this.accepted.add(key)
         if (this.accepted.size > MAX_RECENT_PACKETS) this.accepted.delete(this.accepted.values().next().value!)
-        this.events.emit('message', message)
       }
+      this.setStatus('peer-ready')
       if (message.type === 'Text' || message.type === 'GlobalText') {
         this.sendToPeers(room, JSON.stringify({ ack: envelope.packetId }), [sender])
       }
@@ -227,6 +297,8 @@ export class RoomTransport<T extends Packet> {
     if (identity === undefined) {
       if (message.type !== 'SyncUser') return false
       this.identities.set(sender, message.userId)
+      this.cancelRecovery()
+      this.attempts = 0
     } else if (identity !== message.userId) return false
     message.userAvatar = safePeerAvatar(message.userAvatar)
     return true
@@ -253,21 +325,31 @@ export class RoomTransport<T extends Packet> {
   }
 
   private removePeer(id: string) {
-    this.readyPeers.delete(id)
+    const wasReady = this.readyPeers.delete(id)
     this.identities.delete(id)
+    if (!this.identities.size && this.active) this.setStatus('joined')
     this.rate.delete(id)
     for (const [packetId, pending] of this.pending) {
       if (pending.targets.delete(id) && pending.targets.size === 0) this.finish(packetId, 'unconfirmed')
     }
-    this.events.emit('leave', id)
+    if (wasReady) this.events.emit('leave', id)
   }
 
-  private onDisconnect = () => this.closeRoom()
-  private onPeerError = (error: Error) => this.events.emit('error', error)
+  private onDisconnect = () => {
+    this.cancelRecovery()
+    this.attempts = 0
+    this.closeRoom()
+    this.setStatus(this.online ? 'reconnecting' : 'offline')
+  }
+  private onPeerError = (error: Error) => {
+    this.setStatus(this.online ? 'reconnecting' : 'offline')
+    this.events.emit('error', error)
+  }
 
   private closeRoom() {
     const previous = this.active
     this.active = undefined
+    previous?.room.removeAllListeners()
     previous?.close()
     for (const peerId of this.readyPeers) this.removePeer(peerId)
     this.accepted.clear()

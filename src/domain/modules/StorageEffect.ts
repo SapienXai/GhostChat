@@ -1,5 +1,5 @@
 import { type RemeshEvent, type RemeshAction, type RemeshDomainContext, type RemeshExtern } from 'remesh'
-import { auditTime, catchError, concatMap, from, map, Observable, of, switchMap } from 'rxjs'
+import { auditTime, EMPTY, catchError, concatMap, defer, map, Observable, retry, switchMap, timer } from 'rxjs'
 
 import type { Storage, StorageValue } from '@/domain/externs/Storage'
 
@@ -7,6 +7,12 @@ export interface Options {
   domain: RemeshDomainContext
   extern: RemeshExtern<Storage>
   key: string
+}
+
+const retryDelay = (_error: unknown, attempt: number) => timer(Math.min(30_000, 250 * 2 ** Math.min(attempt - 1, 7)))
+
+export function readStorage<T>(read: () => Promise<T>, delay = retryDelay) {
+  return defer(read).pipe(retry({ delay }))
 }
 
 export default class StorageEffect {
@@ -24,10 +30,13 @@ export default class StorageEffect {
     this.domain.effect({
       name: 'FormStorageToStateEffect',
       impl: () => {
-        return from(this.storage.get<T>(this.key)).pipe(
-          catchError(() => of(null)),
-          map((value) => callback(value))
-        )
+        return readStorage(
+          () => this.storage.get<T>(this.key),
+          (error, attempt) => {
+            if (attempt === 1) console.warn('GhostChat is retrying a storage read for ' + this.key, error)
+            return retryDelay(error, attempt)
+          }
+        ).pipe(map(callback))
       }
     })
     return this
@@ -38,14 +47,16 @@ export default class StorageEffect {
       name: 'FormStateToStorageEffect',
       impl: ({ fromEvent }) => {
         return fromEvent(event).pipe(
-          concatMap(async (value) => {
-            try {
-              await this.storage.set(this.key, value)
-            } catch (error) {
-              console.warn('GhostChat could not persist ' + this.key, error)
-            }
-            return null
-          })
+          concatMap((value) =>
+            defer(() => this.storage.set(this.key, value)).pipe(
+              retry({ count: 3, delay: retryDelay }),
+              map(() => null),
+              catchError((error) => {
+                console.warn('GhostChat could not persist ' + this.key, error)
+                return EMPTY
+              })
+            )
+          )
         )
       }
     })
@@ -57,11 +68,21 @@ export default class StorageEffect {
       name: 'WatchStorageToStateEffect',
       impl: () => {
         return new Observable<void>((observer) => {
-          const unwatchPromise = this.storage.watch(() => observer.next())
-          return () => unwatchPromise.then((unwatch) => unwatch())
+          let unwatch: (() => Promise<void>) | undefined
+          void this.storage
+            .watch(() => observer.next())
+            .then((stop) => {
+              if (observer.closed) return stop()
+              unwatch = stop
+            })
+            .catch((error) => observer.error(error))
+          return () => {
+            void unwatch?.().catch((error) => console.warn('GhostChat could not stop storage watch', error))
+          }
         }).pipe(
+          retry({ delay: retryDelay }),
           auditTime(120),
-          switchMap(() => from(this.storage.get<T | null>(this.key)).pipe(catchError(() => of(null)))),
+          switchMap(() => readStorage(() => this.storage.get<T>(this.key))),
           map(callback)
         )
       }

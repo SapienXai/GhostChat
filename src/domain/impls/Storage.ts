@@ -70,7 +70,7 @@ export const LocalStorageImpl = LocalStorageExtern.impl({
   unwatch: async () => {}
 })
 
-const committed = new Map<HistoryKey, Map<string, string>>()
+const committed = new Map<HistoryKey, Map<string, Message>>()
 const bootstraps = new Map<HistoryKey, Promise<Message[]>>()
 
 async function historyFor(key: HistoryKey) {
@@ -92,8 +92,11 @@ async function historyFor(key: HistoryKey) {
         entries.push(item)
       }
     }
-  } catch {
-    return current?.entries ?? []
+  } catch (error) {
+    if (error instanceof DOMException && ['SecurityError', 'NotAllowedError'].includes(error.name)) {
+      return current?.entries ?? []
+    }
+    throw error
   }
   entries.sort((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
   const migrated = await messenger.sendMessage(EVENT.HISTORY_STORAGE, {
@@ -108,7 +111,7 @@ function bootstrap(key: HistoryKey) {
   let load = bootstraps.get(key)
   if (!load) {
     load = historyFor(key).then((items) => {
-      committed.set(key, new Map(items.map((item) => [item.id, JSON.stringify(item)])))
+      committed.set(key, new Map(items.map((item) => [item.id, item])))
       return items
     })
     bootstraps.set(key, load)
@@ -127,21 +130,34 @@ export const IndexDBStorageImpl = IndexDBStorageExtern.impl({
     if (!load) return checkedKey<T>(await bootstrap(key))
     await load
     const latest = await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'get' })
-    return checkedKey<T>(latest?.entries ?? [])
+    const entries = latest?.entries ?? []
+    const known = committed.get(key)
+    for (const item of entries) if (!known?.has(item.id)) known?.set(item.id, item)
+    return checkedKey<T>(entries)
   },
   async set(key, value) {
     if (!isHistoryKey(key) || !Array.isArray(value)) return
     await bootstrap(key)
     const known = committed.get(key)!
-    const entries = (value as Message[]).filter((item) => known.get(item.id) !== JSON.stringify(item))
+    const entries = (value as Message[]).filter((item) => JSON.stringify(known.get(item.id)) !== JSON.stringify(item))
     if (!entries.length) return
-    await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'merge', entries })
-    for (const item of entries) known.set(item.id, JSON.stringify(item))
+    // Keep the observed reaction list so the writer can apply a delta in the same transaction.
+    const base = entries.flatMap((item) => {
+      const prior = known.get(item.id)
+      if (prior?.type !== 'normal') return []
+      return [{ ...prior, body: '', reply: undefined, fromInfo: undefined, atUsers: [] }]
+    })
+    await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'merge', entries, base })
+    for (const item of entries) known.set(item.id, item)
     const live = new Set(value.map((item) => item.id))
     for (const id of known.keys()) if (!live.has(id)) known.delete(id)
   },
-  async remove() {},
-  async clear() {},
+  async remove() {
+    throw new Error('History deletion is unavailable')
+  },
+  async clear() {
+    throw new Error('History deletion is unavailable')
+  },
   async watch(callback) {
     const keys = [MESSAGE_LIST_STORAGE_KEY, GLOBAL_MESSAGE_LIST_STORAGE_KEY].map((key) =>
       historyRevisionKey(location.origin, key)

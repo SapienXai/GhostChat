@@ -48,3 +48,55 @@ test('idempotent migration and concurrent tab writes preserve messages and isola
   assert.equal(saved?.migrated, true)
   assert.equal(await store('https://another-origin.example', { key, action: 'get' }), undefined)
 })
+
+test('stale tabs preserve independent reactions and a terminal delivery receipt', async () => {
+  const store = createHistoryStore()
+  const origin = 'https://transaction-case.example'
+  const item = message('race')
+  const alice = { userId: 'alice', username: 'Alice', userAvatar: '' }
+  const bob = { userId: 'bob', username: 'Bob', userAvatar: '' }
+  await store(origin, { key, action: 'merge', entries: [item] })
+  await Promise.all([
+    store(origin, {
+      key,
+      action: 'merge',
+      base: [item],
+      entries: [{ ...item, likeUsers: [alice], delivery: 'acknowledged' }]
+    }),
+    store(origin, {
+      key,
+      action: 'merge',
+      base: [item],
+      entries: [{ ...item, likeUsers: [bob], delivery: 'unconfirmed' }]
+    })
+  ])
+  const stored = (await store(origin, { key, action: 'get' }))?.entries[0]
+  assert(stored?.type === 'normal')
+  assert.deepEqual(stored.likeUsers.map((user) => user.userId).sort(), ['alice', 'bob'])
+  assert.equal(stored.delivery, 'acknowledged')
+  await store(origin, { key, action: 'merge', base: [{ ...item, likeUsers: [alice] }], entries: [item] })
+  const updated = (await store(origin, { key, action: 'get' }))?.entries[0]
+  assert(updated?.type === 'normal')
+  assert.deepEqual(
+    updated.likeUsers.map((user) => user.userId),
+    ['bob']
+  )
+})
+
+test('a failed initial or subsequent storage read never emits a missing value', async () => {
+  const { firstValueFrom, of } = await import('rxjs')
+  const { readStorage } = await import('../src/domain/modules/StorageEffect')
+  let attempts = 0
+  const result = await firstValueFrom(
+    readStorage(
+      async () => {
+        attempts += 1
+        if (attempts < 3) throw new DOMException('Temporary transaction failure', 'AbortError')
+        return ['existing history']
+      },
+      () => of(0)
+    )
+  )
+  assert.equal(attempts, 3)
+  assert.deepEqual(result, ['existing history'])
+})

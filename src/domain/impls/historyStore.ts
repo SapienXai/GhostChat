@@ -1,5 +1,5 @@
 import { createStore, get, update } from 'idb-keyval'
-import type { Message } from '../MessageList'
+import type { Message, MessageUser } from '../MessageList'
 import { parseStoredLocalMessage } from '../protocol/chat'
 import { sharedSiteInfo, safePeerAvatar } from '../../utils/sharedSiteInfo'
 import { GLOBAL_MESSAGE_LIST_STORAGE_KEY, MESSAGE_LIST_STORAGE_KEY } from '../../constants/config'
@@ -7,7 +7,8 @@ import { GLOBAL_MESSAGE_LIST_STORAGE_KEY, MESSAGE_LIST_STORAGE_KEY } from '../..
 export type HistoryKey = typeof GLOBAL_MESSAGE_LIST_STORAGE_KEY | typeof MESSAGE_LIST_STORAGE_KEY
 export type HistoryRequest =
   | { key: HistoryKey; action: 'get' }
-  | { key: HistoryKey; action: 'merge' | 'migrate'; entries: unknown }
+  | { key: HistoryKey; action: 'migrate'; entries: unknown }
+  | { key: HistoryKey; action: 'merge'; entries: unknown; base?: unknown }
 
 const HISTORY_SCHEMA_VERSION = 1
 const HISTORY_BYTE_BUDGET = 16 * 1024 * 1024
@@ -59,10 +60,27 @@ export function legacyEntries(entries: unknown, key: HistoryKey) {
   return normalizeHistory(entries, historyLimit(key))
 }
 
-export function mergeHistory(previous: Message[], entries: Message[], limit: number, migrate: boolean) {
+function mergeReactions(current: MessageUser[], before: MessageUser[], after: MessageUser[]) {
+  const priorIds = new Set(before.map((user) => user.userId))
+  const nextIds = new Set(after.map((user) => user.userId))
+  const users = new Map(current.map((user) => [user.userId, user]))
+  for (const id of priorIds) if (!nextIds.has(id)) users.delete(id)
+  for (const user of after) if (!priorIds.has(user.userId)) users.set(user.userId, user)
+  return [...users.values()].slice(-100)
+}
+
+export function mergeHistory(
+  previous: Message[],
+  entries: Message[],
+  limit: number,
+  migrate: boolean,
+  base: Message[] = []
+) {
+  const baselines = new Map(base.map((item) => [item.id, item]))
   const merged = new Map(previous.map((item) => [item.id, item]))
   for (const item of entries) {
     const existing = merged.get(item.id)
+    const baseline = baselines.get(item.id)
     if (!existing) merged.set(item.id, item)
     else if (
       !migrate &&
@@ -73,9 +91,15 @@ export function mergeHistory(previous: Message[], entries: Message[], limit: num
     ) {
       merged.set(item.id, {
         ...existing,
-        likeUsers: item.likeUsers,
-        hateUsers: item.hateUsers,
-        delivery: item.delivery ?? existing.delivery
+        likeUsers:
+          baseline?.type === 'normal'
+            ? mergeReactions(existing.likeUsers, baseline.likeUsers, item.likeUsers)
+            : existing.likeUsers,
+        hateUsers:
+          baseline?.type === 'normal'
+            ? mergeReactions(existing.hateUsers, baseline.hateUsers, item.hateUsers)
+            : existing.hateUsers,
+        delivery: existing.delivery === 'acknowledged' ? existing.delivery : (item.delivery ?? existing.delivery)
       })
     }
   }
@@ -99,6 +123,7 @@ export function createHistoryStore() {
     if (request.action === 'get') return await get<HistoryRecord>(key, store)
     const limit = historyLimit(request.key)
     const entries = normalizeHistory(request.entries, limit)
+    const base = request.action === 'merge' ? normalizeHistory(request.base, limit) : []
     let result: HistoryRecord | undefined
     await update<HistoryRecord>(
       key,
@@ -109,7 +134,7 @@ export function createHistoryStore() {
         } else {
           result = {
             version: HISTORY_SCHEMA_VERSION,
-            entries: mergeHistory(current?.entries ?? [], entries, limit, request.action === 'migrate'),
+            entries: mergeHistory(current?.entries ?? [], entries, limit, request.action === 'migrate', base),
             migrated: current?.migrated === true || request.action === 'migrate'
           }
         }

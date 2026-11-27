@@ -1,6 +1,7 @@
 import { EVENT } from '@/constants/event'
 import { messenger } from '@/messenger'
 import { browser, defineBackground } from '#imports'
+import type { Browser } from 'wxt/browser'
 import { createHistoryStore, historyRevisionKey, isHistoryKey } from '@/domain/impls/historyStore'
 import { parseChatMessage, SendType } from '@/domain/protocol/chat'
 import { parseWebUrl } from '@/utils/sharedSiteInfo'
@@ -52,7 +53,8 @@ export default defineBackground({
       pendingNotifications.add(message.id)
       try {
         const activeIds = await new Promise<string[]>((resolve) => {
-          browser.notifications.getAll((items) => resolve(browser.runtime.lastError ? [] : Object.keys(items)))
+          const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+          chrome.notifications.getAll((items) => resolve(chrome.runtime.lastError ? [] : Object.keys(items)))
         })
         if (activeIds.some((id) => id.startsWith(notificationPrefix) && id.endsWith(`:${message.id}`))) {
           return

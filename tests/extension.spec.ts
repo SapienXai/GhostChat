@@ -726,6 +726,45 @@ test('tab scaling resource measurements with the widget closed and open', async 
   }
 })
 
+test('two receiving tabs register one notification per message', async () => {
+  test.skip(process.env.GHOSTCHAT_NOTIFICATIONS !== '1', 'Explicit browser notification test')
+  test.setTimeout(60_000)
+  const signaling = await startSignaling(port)
+  const a = await openProfile('notification-receiver')
+  const b = await openProfile('notification-sender')
+  try {
+    await a.options.evaluate(async () => {
+      const ext = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+      const { GHOST_CHAT_USER_INFO: profile } = await ext.storage.sync.get('GHOST_CHAT_USER_INFO')
+      await ext.storage.sync.set({
+        GHOST_CHAT_USER_INFO: { ...profile, notificationEnabled: true, notificationType: 'all' }
+      })
+    })
+    const secondTab = await a.context.newPage()
+    await Promise.all([openWidget(a.page, 'notifications'), openWidget(b.page, 'notifications')])
+    await openWidget(secondTab, 'notifications')
+    await expect(b.page.getByRole('button', { name: /^ONLINE\s*2$/i })).toBeVisible({ timeout: 25_000 })
+    await a.options.bringToFront()
+    for (const body of ['first notification', 'second notification']) {
+      await sendText(b.page, body)
+      for (const page of [a.page, secondTab]) await expect(page.getByText(body, { exact: true })).toHaveCount(1)
+    }
+    const activeIds = () =>
+      a.options.evaluate(async () => {
+        const ext = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+        return await new Promise<string[]>((resolve) => {
+          ext.notifications.getAll((items) => resolve(Object.keys(items)))
+        })
+      })
+    await expect
+      .poll(async () => (await activeIds()).filter((id) => id.startsWith('ghostchat-message:')).length)
+      .toBe(2)
+  } finally {
+    await Promise.all([a.close(), b.close()])
+    await signaling.close()
+  }
+})
+
 test('browser freeze and service worker restart preserve recovery and history', async () => {
   test.skip(process.env.GHOSTCHAT_LIFECYCLE !== '1', 'Explicit Chromium lifecycle test')
   test.setTimeout(90_000)

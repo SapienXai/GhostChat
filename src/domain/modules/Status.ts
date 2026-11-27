@@ -3,7 +3,8 @@ import type { DomainConceptName, RemeshDomainContext } from 'remesh'
 export enum Status {
   Initial = 0b001, // 1
   Loading = 0b010, // 2
-  Finished = 0b100 // 4
+  Finished = 0b100, // 4
+  Failed = 0b1000 // 8
 }
 
 export interface StatusOptions {

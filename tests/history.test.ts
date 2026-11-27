@@ -100,3 +100,23 @@ test('a failed initial or subsequent storage read never emits a missing value', 
   assert.equal(attempts, 3)
   assert.deepEqual(result, ['existing history'])
 })
+
+test('an exhausted history read rejects without substituting an empty value', async () => {
+  const { firstValueFrom, of } = await import('rxjs')
+  const { readStorage } = await import('../src/domain/modules/StorageEffect')
+  let attempts = 0
+  await assert.rejects(
+    firstValueFrom(
+      readStorage(
+        async () => {
+          attempts += 1
+          throw new Error('Background unavailable')
+        },
+        () => of(0),
+        3
+      )
+    ),
+    /Background unavailable/
+  )
+  assert.equal(attempts, 4)
+})

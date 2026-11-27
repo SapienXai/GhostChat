@@ -1,5 +1,6 @@
 import { keys, get as getLegacyEntry } from 'idb-keyval'
 import { browser } from 'wxt/browser'
+import { defer, firstValueFrom, timeout } from 'rxjs'
 import { LocalStorageExtern, IndexDBStorageExtern, BrowserSyncStorageExtern } from '@/domain/externs/Storage'
 import type { StorageValue } from '@/domain/externs/Storage'
 import {
@@ -12,7 +13,7 @@ import {
 import { EVENT } from '@/constants/event'
 import { messenger } from '@/messenger'
 import type { Message } from '../MessageList'
-import type { HistoryKey } from './historyStore'
+import type { HistoryKey, HistoryRequest } from './historyStore'
 import { historyLimit, historyRevisionKey, isHistoryKey, legacyEntries } from './historyStore'
 
 const legacyKeyPattern = /^GHOST_CHAT_\d+\.\d+\.\d+(?::){1,2}/
@@ -73,8 +74,14 @@ export const LocalStorageImpl = LocalStorageExtern.impl({
 const committed = new Map<HistoryKey, Map<string, Message>>()
 const bootstraps = new Map<HistoryKey, Promise<Message[]>>()
 
+function requestHistory(request: HistoryRequest) {
+  // A suspended or replaced background can leave the caller waiting. Retried
+  // transactions are safe even if an earlier request committed after this deadline.
+  return firstValueFrom(defer(() => messenger.sendMessage(EVENT.HISTORY_STORAGE, request)).pipe(timeout(8_000)))
+}
+
 async function historyFor(key: HistoryKey) {
-  const current = await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'get' })
+  const current = await requestHistory({ key, action: 'get' })
   if (current?.migrated) return current.entries
   const entries: Message[] = []
   try {
@@ -99,18 +106,19 @@ async function historyFor(key: HistoryKey) {
     throw error
   }
   entries.sort((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
-  const migrated = await messenger.sendMessage(EVENT.HISTORY_STORAGE, {
+  const migrated = await requestHistory({
     key,
     action: 'migrate',
     entries: entries.slice(-historyLimit(key))
   })
-  return migrated?.entries ?? []
+  if (!migrated?.migrated) throw new Error('History migration did not complete')
+  return migrated.entries
 }
 
 function bootstrap(key: HistoryKey) {
   let load = bootstraps.get(key)
   if (!load) {
-    load = historyFor(key).then((items) => {
+    load = firstValueFrom(defer(() => historyFor(key)).pipe(timeout(22_000))).then((items) => {
       committed.set(key, new Map(items.map((item) => [item.id, item])))
       return items
     })
@@ -129,7 +137,7 @@ export const IndexDBStorageImpl = IndexDBStorageExtern.impl({
     const load = bootstraps.get(key)
     if (!load) return checkedKey<T>(await bootstrap(key))
     await load
-    const latest = await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'get' })
+    const latest = await requestHistory({ key, action: 'get' })
     const entries = latest?.entries ?? []
     const known = committed.get(key)
     for (const item of entries) if (!known?.has(item.id)) known?.set(item.id, item)
@@ -147,7 +155,8 @@ export const IndexDBStorageImpl = IndexDBStorageExtern.impl({
       if (prior?.type !== 'normal') return []
       return [{ ...prior, body: '', reply: undefined, fromInfo: undefined, atUsers: [] }]
     })
-    await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'merge', entries, base })
+    const merged = await requestHistory({ key, action: 'merge', entries, base })
+    if (!merged) throw new Error('History write did not complete')
     for (const item of entries) known.set(item.id, item)
     const live = new Set(value.map((item) => item.id))
     for (const id of known.keys()) if (!live.has(id)) known.delete(id)

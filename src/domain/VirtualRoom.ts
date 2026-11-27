@@ -6,7 +6,7 @@ import { IndexDBStorageExtern } from '@/domain/externs/Storage'
 import UserInfoDomain from '@/domain/UserInfo'
 import { getTextByteSize, upsert } from '@/utils'
 import { nanoid } from 'nanoid'
-import StatusModule from '@/domain/modules/Status'
+import StatusModule, { Status } from '@/domain/modules/Status'
 import StorageEffect from '@/domain/modules/StorageEffect'
 import {
   SendType,
@@ -95,6 +95,7 @@ const VirtualRoomDomain = Remesh.domain({
       extern: IndexDBStorageExtern,
       key: GLOBAL_MESSAGE_LIST_STORAGE_KEY
     })
+    const HistoryLoadStatus = StatusModule(domain, { name: 'Room.GlobalHistoryLoadStatusModule' })
     const userInfoDomain = domain.getDomain(UserInfoDomain())
     const chatRoomDomain = domain.getDomain(ChatRoomDomain())
     const virtualRoomExtern = domain.getExtern(VirtualRoomExtern)
@@ -797,9 +798,18 @@ const VirtualRoomDomain = Remesh.domain({
     })
 
     storageEffect
-      .watch<NormalMessage[]>((value) => (value?.length ? MergeStoredGlobalMessagesCommand(value) : null))
+      .watch<NormalMessage[]>((value) => [
+        value?.length ? MergeStoredGlobalMessagesCommand(value) : null,
+        HistoryLoadStatus.command.SetFinishedCommand()
+      ])
       .set(SyncGlobalTextMessageListToStorageEvent)
-      .get<NormalMessage[]>((value) => SyncGlobalTextMessageListToStateCommand(value ?? []))
+      .get<NormalMessage[]>(
+        (value) => [
+          SyncGlobalTextMessageListToStateCommand(value ?? []),
+          HistoryLoadStatus.command.SetFinishedCommand()
+        ],
+        () => HistoryLoadStatus.command.UpdateStatusCommand(Status.Failed)
+      )
 
     return {
       query: {
@@ -808,6 +818,7 @@ const VirtualRoomDomain = Remesh.domain({
         UserListQuery,
         SiteStatsQuery,
         GlobalTextMessageListQuery,
+        HistoryLoadStatusQuery: HistoryLoadStatus.query.StatusQuery,
         JoinIsFinishedQuery
       },
       command: {

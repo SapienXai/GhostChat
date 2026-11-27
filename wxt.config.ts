@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { defineConfig } from 'wxt'
 import react from '@vitejs/plugin-react'
-import { name, displayName, homepage } from './package.json'
+import { name, displayName, homepage, version } from './package.json'
 import svgr from 'vite-plugin-svgr'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -12,6 +12,15 @@ export default defineConfig({
   entrypointsDir: 'app',
   webExt: {
     startUrls: ['https://www.example.com/']
+  },
+  hooks: {
+    'entrypoints:resolved': (wxt, entrypoints) => {
+      if (wxt.config.command !== 'build' || wxt.config.manifestVersion !== 3) return
+      for (const entrypoint of entrypoints) {
+        // Give Chromium a new registration script URL when an unpacked package is replaced in place.
+        if (entrypoint.type === 'background') entrypoint.name = `background-${version}`
+      }
+    }
   },
   manifest: ({ browser }) => {
     const common = {

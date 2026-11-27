@@ -1,5 +1,5 @@
 import { type RemeshEvent, type RemeshAction, type RemeshDomainContext, type RemeshExtern } from 'remesh'
-import { auditTime, EMPTY, catchError, concatMap, defer, map, Observable, retry, switchMap, timer } from 'rxjs'
+import { auditTime, EMPTY, catchError, concatMap, defer, map, Observable, of, retry, switchMap, timer } from 'rxjs'
 
 import type { Storage, StorageValue } from '@/domain/externs/Storage'
 
@@ -11,8 +11,8 @@ export interface Options {
 
 const retryDelay = (_error: unknown, attempt: number) => timer(Math.min(30_000, 250 * 2 ** Math.min(attempt - 1, 7)))
 
-export function readStorage<T>(read: () => Promise<T>, delay = retryDelay) {
-  return defer(read).pipe(retry({ delay }))
+export function readStorage<T>(read: () => Promise<T>, delay = retryDelay, count = Infinity) {
+  return defer(read).pipe(retry({ delay, count }))
 }
 
 export default class StorageEffect {
@@ -26,7 +26,7 @@ export default class StorageEffect {
     this.storage = options.domain.getExtern(options.extern)
   }
 
-  get<T extends StorageValue>(callback: (value: T | null) => RemeshAction) {
+  get<T extends StorageValue>(callback: (value: T | null) => RemeshAction, unavailable?: () => RemeshAction) {
     this.domain.effect({
       name: 'FormStorageToStateEffect',
       impl: () => {
@@ -35,8 +35,15 @@ export default class StorageEffect {
           (error, attempt) => {
             if (attempt === 1) console.warn('GhostChat is retrying a storage read for ' + this.key, error)
             return retryDelay(error, attempt)
-          }
-        ).pipe(map(callback))
+          },
+          unavailable ? 3 : Infinity
+        ).pipe(
+          map(callback),
+          catchError((error) => {
+            console.warn('GhostChat could not read ' + this.key, error)
+            return unavailable ? of(unavailable()) : EMPTY
+          })
+        )
       }
     })
     return this
@@ -82,7 +89,9 @@ export default class StorageEffect {
         }).pipe(
           retry({ delay: retryDelay }),
           auditTime(120),
-          switchMap(() => readStorage(() => this.storage.get<T>(this.key))),
+          switchMap(() =>
+            readStorage(() => this.storage.get<T>(this.key), retryDelay, 3).pipe(catchError(() => EMPTY))
+          ),
           map(callback)
         )
       }

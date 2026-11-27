@@ -20,6 +20,7 @@ import VirtualRoomDomain from '@/domain/VirtualRoom'
 import useAwayDetection from '@/hooks/useAwayDetection'
 import type { MainTab } from '@/app/content/views/main'
 import ErrorBoundary from '@/components/error-boundary'
+import { Status } from '@/domain/modules/Status'
 
 /**
  * Fix requestAnimationFrame error in jest
@@ -41,6 +42,9 @@ export default function App() {
   const danmakuIsEnabled = useRemeshQuery(danmakuDomain.query.IsEnabledQuery())
   const userInfoSetFinished = useRemeshQuery(userInfoDomain.query.UserInfoSetIsFinishedQuery())
   const messageListLoadFinished = useRemeshQuery(messageListDomain.query.LoadIsFinishedQuery())
+  const localHistoryStatus = useRemeshQuery(messageListDomain.query.LoadStatusQuery())
+  const globalHistoryStatus = useRemeshQuery(virtualRoomDomain.query.HistoryLoadStatusQuery())
+  const historyUnavailable = localHistoryStatus === Status.Failed || globalHistoryStatus === Status.Failed
   const userInfoLoadFinished = useRemeshQuery(userInfoDomain.query.UserInfoLoadIsFinishedQuery())
   const appStatusDomain = useRemeshDomain(AppStatusDomain())
   const appStatusLoadIsFinished = useRemeshQuery(appStatusDomain.query.StatusLoadIsFinishedQuery())
@@ -114,6 +118,12 @@ export default function App() {
         <>
           <AppMain>
             <Header />
+            <div
+              role="status"
+              className={historyUnavailable ? 'px-3 py-1 text-xs text-slate-600 dark:text-slate-200' : 'sr-only'}
+            >
+              {historyUnavailable ? 'Chat history unavailable. Reload this page to retry.' : ''}
+            </div>
             <Main activeTab={activeTab} onTabChange={setActiveTab} leaderboardEnabled={leaderboardEnabled} />
             {activeTab === 'chat' && <Footer />}
             {notUserInfo && <Setup></Setup>}

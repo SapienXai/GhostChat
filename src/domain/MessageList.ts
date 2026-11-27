@@ -3,7 +3,7 @@ import { Remesh } from 'remesh'
 import { ListModule } from 'remesh/modules/list'
 import { IndexDBStorageExtern } from '@/domain/externs/Storage'
 import StorageEffect from '@/domain/modules/StorageEffect'
-import StatusModule from './modules/Status'
+import StatusModule, { Status } from './modules/Status'
 import { MESSAGE_LIST_STORAGE_KEY } from '@/constants/config'
 
 import { MessageType } from './protocol/messageType'
@@ -216,15 +216,22 @@ const MessageListDomain = Remesh.domain({
 
     storageEffect
       .set(SyncToStorageEvent)
-      .get<Message[]>((value) => [SyncToStateCommand(value ?? []), LoadStatusModule.command.SetFinishedCommand()])
-      .watch<Message[]>((value) => (value?.length ? MergeStoredListCommand(value) : null))
+      .get<Message[]>(
+        (value) => [SyncToStateCommand(value ?? []), LoadStatusModule.command.SetFinishedCommand()],
+        () => LoadStatusModule.command.UpdateStatusCommand(Status.Failed)
+      )
+      .watch<Message[]>((value) => [
+        value?.length ? MergeStoredListCommand(value) : null,
+        LoadStatusModule.command.SetFinishedCommand()
+      ])
 
     return {
       query: {
         HasItemQuery,
         ItemQuery,
         ListQuery,
-        LoadIsFinishedQuery
+        LoadIsFinishedQuery,
+        LoadStatusQuery: LoadStatusModule.query.StatusQuery
       },
       command: {
         CreateItemCommand,

@@ -1,127 +1,123 @@
-# GhostChat 0.7.0 certification
+# GhostChat 0.7.0 release candidate certification
 
-**Decision on 2026-11-27. Production NO-GO.** Engineering checks pass for small-room messaging and the browser packages. Exact legacy-history migration and full-mesh readiness failed. The candidate is available for targeted owner acceptance in disposable profiles.
+**22 PASS, 0 FAIL, 3 BLOCKED** on 2026-11-27. The published release and public update metadata point to 0.6.4.
 
-| Decision | Result |
-| --- | --- |
-| Engineering readiness | Ready for continued development and small-room testing. The 10- and 20-profile full-mesh failures and the same-ID upgrade failure block an engineering release sign-off. |
-| Owner acceptance readiness | The exact packages are ready for the checks below. Preserve the disposable upgrade profiles for investigation and rollback. |
-| Production release readiness | **NO-GO**. Upgrade, scalability, physical network and OS lifecycle acceptance, native Edge and the remaining parity checks are open. |
+| Decision                   | Result                                                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Engineering readiness      | The release candidate is ready for owner acceptance. Exact published upgrade and rollback, all-to-all delivery through the configured capacity, and browser runtime checks are complete. |
+| Owner acceptance readiness | The three verified ZIPs and the checklist below are ready for disposable-profile testing.                                                                                                |
+| Production readiness       | **NO-GO** pending independent-network, physical sleep/wake, and desktop/browser parity acceptance and release approval.                                                                  |
 
-## Revisions and evidence
+## Candidate and evidence
 
-The reviewed baseline is `30f8c6cd0dea09b987e801d1bbce928d072d4c3a`. The candidate runtime and build inputs are at `48dbe9383b663dd67d65a017a10961fb1d254e65`. Local evidence is in `.output/certification/` and the commands are in [TESTING.md](./TESTING.md). Test logs use disposable profiles and synthetic sites.
+The previously reviewed branch was `18b393163056279c257b5a00a5ed0a5e68381751` with runtime `48dbe9383b663dd67d65a017a10961fb1d254e65` and 16 PASS, 3 FAIL and 6 BLOCKED. The final runtime fix is `6449b359d469806d81817283eafa886f7593e761`. The exact Artico lock at `8f61d6c96289900e513ea78d0245b8f127fa45e4` keeps the same tarball and patch hash. The candidate binaries were rebuilt on GitHub Actions and matched the tested ZIPs byte for byte. [Exact browser harness revision CI](https://github.com/SapienXai/GhostChat/actions/runs/46057924844) · [Branch CI](https://github.com/SapienXai/GhostChat/actions/workflows/ci.yml?query=branch%3Acodex%2Fghostchat-0.7.0-foundation-stability).
 
-- **B** is the baseline rebuilt and tested on the same macOS host. `baseline.log`, `baseline-live.log` and `baseline-audit.json` contain the results. [CI 46034712903](https://github.com/SapienXai/GhostChat/actions/runs/46034712903) failed while treating Local readiness as proof for Global. The next run corrected that wait and [CI 46035276053](https://github.com/SapienXai/GhostChat/actions/runs/46035276053) failed because the upload omitted the hidden `.output` directory. [CI 46035822919](https://github.com/SapienXai/GhostChat/actions/runs/46035822919) passed with scope-specific peer readiness and the corrected artifact upload.
-- **C** is the candidate runtime on macOS 27.0.1, Node 24.22.1, pnpm 10.30.3 and Playwright 1.65.1. Fixture runs use Playwright Chromium with loopback Socket.IO and actual WebRTC. Native Chrome 158.0.8127.38 uses the production signaling configuration. Firefox 159.0 is the Playwright Gecko binary with the exact ZIP loaded temporarily via its remote agent.
-- **R** is the intermediate runtime at `8ae3568b5209f0387f8964e46110ae1547b2e5f5` used in the full-mesh, tab and freeze runs. It preceded the notification callback and Artico TURN forwarding fixes. Those fixes do not change the default STUN servers.
-- **P** is the pre-final soak fixture snapshot. It includes bounded room recovery, the Artico patch and storage retry and reaction merge. The final notification and history response adjustments landed afterward. The soak content script has SHA-256 `7f174a159e64370b893973975780c261566427f7ff392ae60d034bfb33e36c06`.
-- **H** is the branch's GitHub Actions workflow on Ubuntu. The first hardening [run passed](https://github.com/SapienXai/GhostChat/actions/runs/46044283849) at `5945c6d198fc81a072f4a12c3d188776044f8788`. See the [branch workflow](https://github.com/SapienXai/GhostChat/actions/workflows/ci.yml?query=branch%3Acodex%2Fghostchat-0.7.0-foundation-stability) for the final pushed revision. The published release remains [0.6.4](https://github.com/SapienXai/GhostChat/releases/tag/v0.6.4).
-
-## Hardening iterations
-
-| Work | Finding, change and verification |
-| --- | --- |
-| Baseline | Rebuilt the pinned candidate and reran CI-equivalent local checks. Confirmed the two CI failures above and reran the public Artico test. |
-| Network and delivery, `d300917` | A room could depend on a fresh signaling event to recover and unfinished sessions could retain slots. Added scoped reopen, expiration, ICE sequencing and ACK tests. |
-| Storage, `bdc78c1` | Transient reads looked like absence and snapshot writes could replace recent reactions. Added retry, transactional deltas and stale-write regression checks. |
-| Runtime and tooling, `8ae3568` | Improved notification dedup, reaction operation handling, status feedback and bounded history order. Added runtime-only TURN validation, cap tests and compatible dependency overrides. |
-| Certification tooling, `5945c6d` | Added native-browser, exact-upgrade, load and lifecycle harnesses, stronger privacy assertions and CI failure diagnostics. |
-| Browser callback and relay, `16bc9b4`, `48dbe93` | Used the common callback notification API and corrected Artico's forwarding of its RTC configuration into rooms. Registered one Chromium notification per received message and verified relay-only delivery with coturn. |
+Local runs used Apple Silicon with 18 logical CPUs and 48 GiB RAM, macOS 27.0.1, Node 24.22.1, pnpm 10.30.3 and Playwright 1.65.1. Chrome is the installed Google Chrome 158.0.8127.38. Controlled scale tests used independent profiles in Chrome for Testing 159.0.8154.6 or native Chrome 158 on the same host with real WebRTC and temporary loopback TLS signaling for the exact extension. Native Edge is Microsoft Edge for Business 158.0.4370.45. Firefox is Playwright Gecko 159.0 with a temporary add-on from the exact ZIP. Evidence files named below are local under `.output/certification/`. See [TESTING.md](./TESTING.md) for commands and environment settings.
 
 ## Certification gates
 
-| Gate | Result | Command and evidence | Scope and limitations |
-| --- | --- | --- | --- |
-| G01 Frozen install, lint and TypeScript | PASS | B, C. `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm check` | Pinned Node and pnpm. |
-| G02 Unit and integration | PASS | B 11, C 17 with `pnpm test` | Node, mocked transport and fake IndexedDB for transactional tests. |
-| G03 Real two-profile WebRTC | PASS | B, C. `pnpm test:e2e`, `final-fixture.log` | 100 unique messages in both independent Chromium profiles with controlled signaling. Same physical host. |
-| G04 Public Artico | PASS | B, C. Public Artico command and `native-chrome-final.log` | Exact release config, two disposable profiles, one exchange and ACK. Same physical host. |
-| G05 Local and Global isolation | PASS | B, C. `pnpm test:e2e` | Different Local rooms stay separate. Explicit Global crosses domains. |
-| G06 Reconnect and lifecycle recovery | PASS | C. `pnpm test`, `pnpm test:e2e`. R. `GHOSTCHAT_LIFECYCLE=1` and `lifecycle-final.log` | Room open/close and retry cancellation have unit coverage. Two socket interruptions, Chromium freeze/resume and extension worker stop tested. |
-| G07 Cross-network connectivity | BLOCKED | Manual acceptance cases 2 and 3 | Requires independent internet paths, restrictive NAT or UDP rules, hotspot and physical network switching. IPv6, loss and delay coverage remain open. |
-| G08 TURN and controlled relay | PASS | C. `pnpm test`, `GHOSTCHAT_TURNSERVER=… bash scripts/certify-turn.sh`, `relay-native.log` | Isolated coturn 4.19.2 and two Chromium profiles advertised only relay ICE candidates and exchanged one acknowledged message. The Docker path was unavailable and physical restrictive-NAT tests are open. |
-| G09 Multi-peer scalability | FAIL | R. `GHOSTCHAT_PEER_LEVELS=2,5,10,20`, `peers-final.log`. C. `pnpm test` for the cap | 2 and 5 profiles met all-peer readiness. One sender reached all 9 and 19 receivers at the larger sizes, while all-profile readiness missed its deadline. 32/33+ browser-profile behavior remains open. |
-| G10 Multi-tab resources | BLOCKED | R. `GHOSTCHAT_TAB_MATRIX=1`, `tabs-final.log`. C. `GHOSTCHAT_NOTIFICATIONS=1`, `notification-final.log` | 1/5/10/20 tabs across 3 origins passed open/close and same-profile presence checks. One socket per tab remains in either state. Chromium registered one alert per message across two receiving tabs. Multi-window and OS notification acceptance is open. |
-| G11 Delivery and history integrity | PASS | C. `pnpm test`, `pnpm test:e2e` | Lost, late and duplicate ACKs, repeated packets, room switches, retained history and reconnect. An ACK is peer application acceptance. Browser close during an in-flight send and complete older history reconciliation remain unverified. |
-| G12 Exact 0.6.4 upgrade | FAIL | C. Exact ZIP command, `upgrade-final.log` and Playwright trace | Actual 0.6.4 messages created durable legacy history on two origins. Same ID and sync profile survived package replacement. First source origin retained legacy records, while the v2 history request received no background response. Migration, second-origin import, new reactions and upgrade restart remain unverified. |
-| G13 Storage concurrency and failure recovery | PASS | C. `pnpm test`, `pnpm test:e2e`, controlled lifecycle run R | Origin separation, idempotent synthetic migration, reaction deltas, retry retaining history and a worker restart. Quota, interrupted real migration and growth across many origins remain open. |
-| G14 Chrome native runtime | PASS | C. `GHOSTCHAT_NATIVE_BROWSER=chrome` public Artico command | Installed Google Chrome, clean profiles and release output. Legacy upgrade has its own failed gate. |
-| G15 Edge native runtime | BLOCKED | C. `pnpm release:verify-local`. Manual acceptance case 1 | The native installer download did not complete. The unpacked package and MV3 manifest passed static verification. |
-| G16 Firefox runtime messaging | PASS | C. `GHOSTCHAT_FIREFOX_MESSAGING=1 pnpm test:firefox`, `firefox-final.log` | Exact temporary add-on, first setup, risk control, Local, Global, ACK, simulation labels, reload history and rejoin. Notifications and Firefox store update remain open. |
-| G17 Browser and OS lifecycle | BLOCKED | R. `GHOSTCHAT_LIFECYCLE=1`, `lifecycle-final.log`. Manual acceptance case 3 | CDP freeze/resume and service worker stop passed. Physical sleep/wake, BFCache, background throttling and full browser restart acceptance remain open. |
-| G18 Long-running stability | BLOCKED | P. `GHOSTCHAT_SOAK_MINUTES=30`, `soak.jsonl`, `soak.log` | 1,800,002 ms and 60 successful cycles. 60-minute, multi-hour, per-process metrics and exact final ZIP soak remain unverified. |
-| G19 Privacy and security | PASS | C. `pnpm test`, `pnpm test:e2e` | Schema, origin normalization, opt-in behavior, Markdown and avatar URL rules, session cap and sender binding. Raw outbound packet capture for every packet type, wallet combinations and abuse across many physical clients remain open. |
-| G20 Complete feature parity | BLOCKED | B, C. Suite and [feature matrix](#feature-parity) | Interactive cases await owner acceptance. |
-| G21 Simulated bots and AI | PASS | C. `pnpm test`, `pnpm test:e2e`, Firefox messaging mode | Deterministic fixtures, separate bot and AI presentation in both Chromium scopes, and Firefox presentation. |
-| G22 Dependency security | PASS | B, C. `pnpm audit --prod --audit-level high`, `pnpm audit --audit-level critical` | Zero production findings and zero full-graph critical findings. 61 high development findings remain triaged in [the dependency report](./DEPENDENCY_SECURITY_0.7.0.md). |
-| G23 Artifact integrity | PASS | C. `pnpm release:build-all`, `pnpm release:verify-local`, `final-checksums.log` | Artifact content, manifests, update metadata and ZIP hashes below. |
-| G24 GitHub CI | PASS | H. `gh run list --workflow ci.yml --branch codex/ghostchat-0.7.0-foundation-stability`, then `gh run view <run-id>` | Hosted runs cover the default local suite and three ZIPs. Extended and physical checks live outside the hosted workflow. |
-| G25 Protocol transition and rollout | FAIL | C. Exact ZIPs mixed-mode test passed. [Rollout and rollback plan](./PROTOCOL_TRANSITION.md) | 0.6.4↔0.6.4 and 0.7.0↔0.7.0 worked in their own tests. Mixed rooms are isolated. The failed same-ID upgrade holds rollout. |
+| Gate                                         | Result  | Evidence and acceptance limits                                                                                                                                                                                               |
+| -------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| G01 Frozen install, lint and TypeScript      | PASS    | Hosted CI ran the frozen install, lint and TypeScript on the pinned toolchain.                                                                                                                                               |
+| G02 Unit and integration                     | PASS    | `pnpm test`, 19 cases. Includes signaling, Artico and transactional storage regressions.                                                                                                                                     |
+| G03 Real two-profile WebRTC                  | PASS    | Default CI suite exchanged 100 messages per profile and exercised socket recovery over real data channels. Exact native Chrome Local and Global delivery also ran in the soak.                                               |
+| G04 Public Artico                            | PASS    | `rc-chrome-live.log`. Exact Chrome ZIP, two native profiles, one message and ACK on the configured public service.                                                                                                           |
+| G05 Local and Global isolation               | PASS    | Default Chromium CI, `rc-exact-regression.log` and `rc-firefox-exact.log`. Separate Local rooms, explicit Global across origins, opt-in origin sharing.                                                                      |
+| G06 Reconnect and lifecycle recovery         | PASS    | Default CI and `rc-exact-lifecycle.log`. Scope-specific readiness, signaling recovery, freeze and worker restart. All mesh sizes through capacity also recovered an individual signaling socket.                             |
+| G07 Cross-network connectivity               | BLOCKED | Physical environment. Two independent internet paths, hotspot/network switch and restrictive NAT or UDP acceptance are outstanding. Same-host relay and UDP impairment are in G08.                                           |
+| G08 TURN and controlled relay                | PASS    | `rc-exact-turn.log`, isolated coturn 4.19.2, exact Chrome ZIP, only relay ICE candidates advertised and one acknowledged exchange. The separate UDP impairment run passed four of five attempts, with one readiness failure. |
+| G09 Multi-peer scalability                   | PASS    | [Delivery matrix below](#all-to-all-delivery). Three all-to-all runs each at 10 and 20, full delivery at 32/33, and bounded concurrent and late admission at 34.                                                             |
+| G10 Multi-tab resources                      | PASS    | `rc-tabs-v2.log`. Exact package, 1/5/10/20 tabs and multiple Chromium windows. Same-profile presence, saved messages and notification registration deduplicate. Process measurements below.                                  |
+| G11 Delivery and history integrity           | PASS    | Default CI and exact migration and soak. One persisted record per matrix cell, plus retries, scope isolation and late/duplicate ACK coverage. ACK means application acceptance by a peer.                                    |
+| G12 Exact 0.6.4 upgrade                      | PASS    | `rc-final-upgrade-3.log`, three independent same-ID native Chrome upgrades from the published ZIP. Two origins, interrupted migration, worker/browser restart, reaction persistence, rollback and re-upgrade.                |
+| G13 Storage concurrency and failure recovery | PASS    | Unit suite, exact interrupted migration, and `rc-exact-lifecycle.log`. A hung history read showed a status and retained the last stored message after recovery. Browser quota exhaustion remains outside this test.          |
+| G14 Chrome native runtime                    | PASS    | `rc-chrome-live.log`, Chrome 158, same package and running-worker hash, live public service.                                                                                                                                 |
+| G15 Edge native runtime                      | PASS    | `rc-edge-native-v5.log`, signed Microsoft Edge 158 binary, exact Edge ZIP, two native profiles, attested worker, public Artico, distinct message and ACK. Signed store servicing remains owner acceptance.                   |
+| G16 Firefox runtime messaging                | PASS    | `rc-firefox-exact.log`, Firefox 159 temporary add-on, setup, risk panel, Local, Global, ACK, simulation labels, history reload and rejoin. Store updates and desktop notification delivery remain owner acceptance.          |
+| G17 Browser and OS lifecycle                 | BLOCKED | Physical environment. Exact runtime passed real BFCache, controlled freeze, browser offline/online, background tabs, service worker stop and full browser restart. Physical sleep/wake is outstanding.                       |
+| G18 Long-running stability                   | PASS    | `rc-soak-final-60.log` and JSONL. Exact Chrome ZIP ran for 3,600,001 ms with 114 one-copy, acknowledged exchanges and no page exceptions. Supplemental diagnostics below cover peer states, console errors and timer events. |
+| G19 Privacy and security                     | PASS    | Unit and browser checks for origin-only sharing, opt-in behavior, sender binding, avatar/image policy, caps, deduplication and extension-owned storage.                                                                      |
+| G20 Complete feature parity                  | BLOCKED | [Feature matrix](#feature-parity). OS notification appearance/click and a real wallet browser setup require owner acceptance.                                                                                                |
+| G21 Simulated bots and AI                    | PASS    | Unit and Chromium/Firefox browser checks cover simulation presentation. Local and Global UI expose separate Bot and AI counts.                                                                                               |
+| G22 Dependency security                      | PASS    | Hosted production audit has zero findings. Full graph has zero critical and 61 inherited high development findings. [Dependency report](./DEPENDENCY_SECURITY_0.7.0.md).                                                     |
+| G23 Artifact integrity                       | PASS    | `rc-final-hashes.log`. Local verification and hosted ZIPs match, including manifests and update metadata.                                                                                                                    |
+| G24 GitHub CI                                | PASS    | Hosted default suite, packaging, audit and Firefox smoke passed. Extended browser results and physical acceptance have independent evidence.                                                                                 |
+| G25 Protocol transition and rollout          | PASS    | Three published same-ID migrations and three mixed-version runs in both Local and Global, and same-version delivery on legacy and v2. [Transition and rollback](./PROTOCOL_TRANSITION.md).                                   |
 
-## Comparison
+## Upgrade and migration
 
-| Measure | Baseline `30f8c6c` | Candidate runtime |
-| --- | ---: | ---: |
-| Chromium content script | 2,024,187 bytes | 2,029,554 bytes (+0.27%) |
-| Chrome and Edge ZIP, each | 1,841,288 bytes | 1,843,820 bytes |
-| Firefox ZIP | 1,847,542 bytes | 1,849,796 bytes |
-| Widget startup sample | 191 ms | 212 ms |
-| CDP JS heap sample | 13,963,364 bytes | 11,582,700 bytes |
-| CDP main-thread task time in 1.5 s | 52 ms | 44 ms |
-| Two-profile P2P readiness including navigation | 521 ms | 243 ms |
-| Recent message delivery | 100 unique messages per profile, two socket interruptions | Same workload passed. Added late/duplicate ACK, resend, scope exit and history checks. |
-| Multi-peer | No equivalent measurement | 2/5 fully ready in 1.60/2.03 s. One sender reached 1/4/9/19 peers in 40/52/146/2,578 ms respectively. Full mesh missed its 25 s wait at 10/20. |
-| Storage | Simulated legacy migration and two-tab sync | Transient read retry and transaction-level reaction merge tested. Exact upgrade failed. |
-| Test coverage and audit | 11 unit tests, 3 controlled browser tests, Firefox load, 70 high development advisories | 17 unit tests, 3 expanded controlled browser tests, native Chrome and Firefox messaging, exact-package tests, load and lifecycle harnesses, 61 high development advisories |
+The original failure reproduced with the published Chrome 0.6.4 ZIP (SHA-256 `490889f74694efa664776635922276ba702065e73aaa24d9e529a82a6546d12d`). After same-path replacement, Chrome reported manifest 0.7.0 and the correct extension ID. The CDP script source for the running worker still had the 0.6.4 SHA-256 `6a2ac5266879dc1d9271eb3e5f0a97727f52b7b0c376c4add1ac3e3354c5c1f1`. The legacy history remained on the source page and the new history requests got no background response. Recorded in `rc-worker-diagnostic.log` and `rc-baseline-upgrade.log`.
 
-Startup and resource values are individual samples from the same host and fixture. They can vary with GC and machine load. CDP task time describes one renderer. No OS-wide CPU, browser RSS or per-peer traffic comparison was captured.
+The production MV3 worker now uses the versioned filename `background-0.7.0.js`. On package replacement or restart its executing source matched the 0.7.0 SHA-256 `f1350a26c7506052fb592cf7cbe41221343e97207f7372e661a611f682e8dbb2`. Each of three upgrade runs preserved profile, avatar, settings and widget position. Old messages on two origins imported exactly once. The test aborted a real migration transaction on the second origin and checked its marker after retry. A new acknowledged message and reaction persisted through worker and browser restarts and through rollback and re-upgrade. The mixed-version runs in `rc-mixed-scopes.log` showed separate Local and Global exchanges. Signed store upgrade and rollback remain part of the owner checklist.
 
-In the 20-tab matrix the sampled renderer's heap ranged from 11.85–14.57 MB with the widget closed or open and task time from 16–44 ms per 1.5 s. Closed tabs retained one signaling socket each so the widget could receive history, presence and notifications. Closing 19 tabs returned the socket count to one.
+## All-to-all delivery
 
-The 30-minute soak switched scopes, interrupted signaling, opened and closed spare tabs and checked one unique, acknowledged message in each cycle. It held two signaling sockets at the sampling points. The sampled heap ranged from 10.91–17.29 MB and finished at 13.81 MB after starting at 15.04 MB. Main-thread task time accumulated to 43.03 seconds at the final sample. No page errors were recorded. Pending timers, listener count, OS CPU, browser RSS and active WebRTC counts were not sampled.
+The earlier harness required a single numeric token. The accessibility tree exposed `ONLINE 1 0` and `ONLINE 2 0` at 10 and 20 even when every profile had identified its peers. The current harness normalizes the digits and verifies every sender and receiver independently via persisted message IDs. No topology changes or longer readiness deadline were needed. The JSONL matrices contain one row per receiver and one column per sender, with copy count and receipt latency in milliseconds. Diagonal entries are the local send. This test separates observed reachability from the identity count.
 
-The mesh cap remains 32 remote sessions per room. A larger-room design would require a measured tradeoff between limiting full-mesh concurrency and introducing a topology or service change. Use the current evidence to scope small-room testing.
+| Participants | Successful runs | Directed deliveries per run | Missing / duplicates | Receipt p95                  | Ready including page navigation               | Recovered one socket |
+| -----------: | --------------: | --------------------------: | -------------------- | ---------------------------- | --------------------------------------------- | -------------------- |
+|            2 |               1 |                       2 / 2 | 0 / 0                | 38 ms                        | 2.43 s                                        | Yes                  |
+|            5 |               1 |                     20 / 20 | 0 / 0                | 91 ms                        | 2.96 s                                        | Yes                  |
+|           10 |               3 |                     90 / 90 | 0 / 0                | 306–418 ms                   | 1.71–2.20 s                                   | Yes                  |
+|           20 |               3 |                   380 / 380 | 0 / 0                | 87–231 ms                    | 7.63–10.04 s                                  | Yes                  |
+|           32 |               1 |                   992 / 992 | 0 / 0                | 188 ms                       | 41.86 s                                       | Yes                  |
+|           33 |               2 |               1,056 / 1,056 | 0 / 0                | 247–612 ms                   | 25.46–42.05 s                                 | Yes                  |
+|           34 |               1 |               1,058 / 1,122 | 64 / 0               | 201 ms for received messages | 21.02 s to an identified peer in each profile | Capacity test        |
+
+Matrices are in `rc-mesh-small.jsonl`, `rc-mesh-repeat.jsonl` (10-profile rows), `rc-mesh-20.jsonl`, `rc-mesh-capacity.jsonl` (32/33 rows), `rc-mesh-34.jsonl` and `rc-mesh-late.jsonl`. Each sender per run got a peer ACK. At 34, the maximum visible count was 33 including self. Every participant had at least one identified peer, but the room wasn't fully reachable. The harness records per-profile signaling joins, offers, answers, candidate counts, identity counts and delivered messages without addresses or raw SDP. Unit cases exercise stale reservation expiry, ICE serialization, glare and cleanup. An additional instrumented 10/20 run in `rc-mesh-ice.jsonl` captured anonymous per-profile ICE and transport state counts. All 180 and 760 endpoint connections across Local and Global were connected before and after one signaling interruption, respectively. A separate 33-profile run in `rc-mesh-late.log` added a 34th profile after the mesh was established. All existing profiles received the subsequent message once. The newcomer waited for a peer and its own send correctly reported local-only delivery.
+
+The controlled mesh held one signaling socket per browser profile. At 20, summed process RSS was 17.74–18.01 million KiB and browser CPU averaged 10.7–11.3 cores during the draw and send window. At 33, RSS was 27.84 million KiB and CPU averaged 10.9 cores during the equivalent window. Profiles were co-located on the same test host, and aggregate RSS can count shared pages more than once. These are stress-test measurements rather than per-user costs.
+
+The separate UDP relay probe added 45 ms in each direction and dropped every 13th datagram. It recorded 99 drops out of 1,303 datagrams. Four browser exchanges completed and one did not reach readiness within the existing deadline. Use `rc-turn-shaped-v3.log` for the loopback data, separately from independent-network acceptance.
+
+## Multi-tab and stability
+
+| Tabs | Signaling sockets | Closed widget RSS (KiB) | Open widget RSS (KiB) |
+| ---: | ----------------: | ----------------------: | --------------------: |
+|    1 |                 1 |                 934,352 |               991,728 |
+|    5 |                 5 |               1,790,448 |             1,972,672 |
+|   10 |                10 |               2,968,288 |             3,226,032 |
+|   20 |                20 |               5,293,776 |             5,715,072 |
+
+The tab test distributed tabs across three origins and two real Chromium window IDs. The approximate short-window CPU range was 13% to 286% of a single core across closed and open samples. Closing 19 tabs returned to one socket. These measurements cover complete browser processes and do not attribute cost to each socket in isolation.
+
+The final soak ran for 3,600,001 ms with the exact Chrome ZIP and loopback TLS signaling. Two native Chrome profiles delivered and acknowledged 57 Local and 57 Global messages, one receiver copy per send. The harness repeatedly switched scope, interrupted signaling and opened and removed a spare tab. All 114 snapshots had two signaling sockets, zero pending sends and zero page exceptions. See `rc-soak-final-60.jsonl` for measurements and `rc-soak-final-60.log` for worker attestation and Playwright results.
+
+Across sampled browser processes, aggregate RSS ranged from 1,138 to 1,879 MiB with an average CPU load of 1.19 cores. The first and last ten RSS samples had medians of 1,701 and 1,362 MiB. The sampled renderer heap ranged from 9.57 to 22.95 MiB and its first and last ten samples had medians of 10.71 and 16.89 MiB. Sampled listener counts ranged from 295 to 1,215, with first and last ten medians of 362 and 666. Higher heap and listener medians warrant following these counters in longer runs. Renderer samples alone cannot attribute retained objects or timers to a particular room.
+
+The exact Chrome package also passed an 18-minute peer-state diagnostic with 35 exchanges and a 15-minute console diagnostic with 31 exchanges. Starting with the second sample, both browser profiles showed two connected WebRTC endpoints, one per room, on every sample of both runs. The console diagnostic recorded no console errors and no page exceptions. See `rc-soak-ice-18.jsonl` and `rc-soak-console-15.jsonl`.
+
+A four-minute diagnostic on the same package in `rc-soak-timers-4.log` traced 182 timer installations, 60 firings and 151 explicit removals in one browser. Firings may recur. After both test pages navigated away, the signaling socket count reached zero. Ten traced timer IDs had no subsequent fire or removal event in the capture. The browser trace does not establish their state after the page context was destroyed.
 
 ## Packages
 
-| Browser | ZIP under `.output/` | Unpacked directory under `.output/` | SHA-256 |
-| --- | --- | --- | --- |
-| Chrome | `ghost-chat-0.7.0-chrome.zip` | `chrome-mv3/` | `3503bac99089b9bc0866198251a0279d3b155052a226dacbbc2f936822360a4a` |
-| Edge | `ghost-chat-0.7.0-edge.zip` | `edge-mv3/` | `3503bac99089b9bc0866198251a0279d3b155052a226dacbbc2f936822360a4a` |
-| Firefox | `ghost-chat-0.7.0-firefox.zip` | `firefox-mv2/` | `8c89b4fac0ee3f9ddee393e8a144003573f2466f4a72233b4e9391bc605db457` |
-
-The published Chrome 0.6.4 asset used for the upgrade matches the GitHub asset digest `490889f74694efa664776635922276ba702065e73aaa24d9e529a82a6546d12d`.
+| Browser | ZIP under `.output/`           |     Bytes | SHA-256                                                            |
+| ------- | ------------------------------ | --------: | ------------------------------------------------------------------ |
+| Chrome  | `ghost-chat-0.7.0-chrome.zip`  | 1,845,709 | `e96809214beb558ce3331ec9bec169c4b0ed5b3d2fc6dbba95fa740c02fcf2f6` |
+| Edge    | `ghost-chat-0.7.0-edge.zip`    | 1,845,709 | `e96809214beb558ce3331ec9bec169c4b0ed5b3d2fc6dbba95fa740c02fcf2f6` |
+| Firefox | `ghost-chat-0.7.0-firefox.zip` | 1,851,451 | `ce845b1319d2eb17bda01add093ef11e6f9faf8554d16aa8ad2545f936bedc04` |
 
 ## Feature parity
 
-| Feature | Evidence | Result |
-| --- | --- | --- |
-| Floating widget and composer | Chromium and Firefox browser runs | PASS |
-| Drag and resize | Preserved interaction handlers | BLOCKED, manual |
-| Domain and Global chat | Controlled Chromium, public Artico and Firefox | PASS |
-| Profile | Firefox onboarding and Chrome persisted profile check | PASS |
-| Avatars | Firefox rendering and URL-policy unit tests | PASS for rendering. Custom uploads await manual coverage |
-| Replies and mentions | Wire schemas and preserved UI | BLOCKED, interactive exchange |
-| Reactions | Concurrent transaction test and bounded packet dedup | PASS for storage. UI and exact upgrade checks open |
-| Images and Markdown | URL and avatar safety unit tests | BLOCKED, attachment and rendering interaction |
-| Typing and away | Preserved protocol and UI | BLOCKED, interactive timing |
-| Danmaku | Preserved setting and rendering path | BLOCKED, interactive coverage |
-| Notifications | Chromium registered exactly one active notification per message across two receiving tabs | PASS for browser registration. Desktop appearance, click and Firefox notification checks remain open |
-| Trending and New & Rising | Ranking unit tests and runtime tab visibility | PASS for sorting and presence. Live ranking checks open |
-| Suggested rooms and Active rooms | Existing runtime room lists and ranking unit tests | BLOCKED, live join and ranking |
-| Ghost Town | Preserved room routing | BLOCKED, manual join |
-| Site signals and Web3 context | Risk unit tests and Chromium/Firefox control visible | PASS for tested signals |
-| Wallet detection | Risk policy unit checks and unchanged injected script | BLOCKED, real browser wallet or provider fixture |
-| Theme | Existing light and dark controls, light fixture rendering | BLOCKED, interactive dark and system changes |
-| Simulated bots and simulated AI | Unit generation and controlled UI, both Chromium scopes | PASS |
-| Connection labels and send feedback | Real and mocked transport, labels and ACKs | PASS for exercised states |
-| Host CSS, focus, scroll and narrow viewport | Prior baseline evidence, existing layout | BLOCKED, current interactive matrix |
+| Feature                                              | Evidence                                                                                                                                    | Result                                                                                                      |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Widget, profile, drag and resize                     | Exact native Chrome browser interaction and upgrade                                                                                         | PASS                                                                                                        |
+| Custom avatar, light/dark/system                     | Actual options upload and theme changes in Chrome                                                                                           | PASS                                                                                                        |
+| Typing, reply, mention, reaction and Markdown        | Real browser exchange, rendered markup and persisted reply and reaction                                                                     | PASS                                                                                                        |
+| Image attachments and external image policy          | Browser file chooser, inline delivery and explicit external link action                                                                     | PASS                                                                                                        |
+| Danmaku                                              | Settings saved in the browser and inbound text rendered both in chat and as an overlay                                                      | PASS                                                                                                        |
+| Away                                                 | Real five-minute inactivity and return on interaction passed in `rc-away-exact.log`. Background-triggered Away still needs a desktop check. | PASS for inactivity.                                                                                        |
+| Notifications                                        | Two receiving tabs registered one browser notification per message                                                                          | PASS for registration. OS presentation, click/focus and Firefox desktop notification require owner testing. |
+| Trending and New & Rising                            | Browser navigation and existing ranking unit cases                                                                                          | PASS for tested fixtures.                                                                                   |
+| Suggested rooms, Active rooms and Ghost Town         | Browser navigation and Global site opt-in                                                                                                   | PASS, including opt-in active-room navigation, suggested-room navigation and both Ghost Town actions.       |
+| Wallet and site signals                              | Injected browser provider fixture and no account access                                                                                     | PASS for the provider fixture. Real wallet compatibility remains open.                                      |
+| Simulated bots, simulated AI and connection feedback | Browser labels, simulation fixtures and exact messaging                                                                                     | PASS                                                                                                        |
+| Host CSS, focus, narrow viewport                     | Prior baseline and existing layout controls                                                                                                 | Current desktop/mobile combinations remain owner acceptance.                                                |
+
+Three complete interactive runs with the editor suggestions visible passed in `rc-parity-interactive.log`. Earlier immediate keyboard selection could use a stale caret before the editor’s idle callback had positioned the menu. The test waits for the browser-rendered suggestion before pressing Enter.
 
 ## Manual acceptance
 
-1. **Browsers and UX.** Install the exact candidate in disposable Chrome, Edge and Firefox profiles using [the install steps](./TESTING.md). Check first setup, avatar, theme, drag, resize, narrow viewport and host page focus. Exchange a reply, mention, reaction, image and Markdown link. Use Trending, New & Rising, suggested rooms, active rooms and Ghost Town. Confirm separate real, bot and AI counts in Local and Global. Check the site panel with and without a wallet provider and without requesting any account access.
-2. **Cross-network and TURN.** Use two devices on different internet connections, one on a mobile hotspot. Send in both directions in Local and Global. Repeat under UDP restrictions with and without an isolated TURN configuration. Record browser versions, selected ICE candidate types, timings and delivery state. Cover IPv4 and IPv6 where available. Treat a local relay check separately.
-3. **Physical lifecycle and resources.** Background the tabs and check one notification across several windows and tabs. Click it and confirm the original tab opens. Sleep and wake the computer. Switch networks and take the browser offline and online. Test back/forward navigation and a full browser restart. After each transition, check readiness, delivery and exactly one stored message in each profile. Repeat with a 60-minute and a multi-hour workload.
-4. **Upgrade and rollback.** Load 0.6.4 into two disposable profiles, keep the original paths and exchange messages on two HTTPS origins. Preserve the same extension ID and profile when updating to 0.7.0. Confirm the profile, widget state and older messages after restart. Create a message and reaction and verify their persistence. Inspect the retained legacy keys, then reload 0.6.4 without uninstalling. Confirm legacy history still loads and track the v2-only records using the [rollback plan](./PROTOCOL_TRANSITION.md). Attach a failure trace if background replies are absent.
-5. **Scale.** Repeat 10, 20, 32 and 33+ profiles with several senders across different machines. Record per-profile counts and unique recipients, duplicate rate, reconnect recovery, process CPU and memory, and network use. Keep the existing cap and confirm admission remains bounded at and above it.
+1. **Independent networks.** Use two devices on different internet connections, one on a hotspot. Verify Local and Global bidirectionally while switching networks. Repeat with restrictive UDP and a short-lived TURN configuration, and record selected ICE type, versions and timings.
+2. **Physical lifecycle and alerts.** Put one device to sleep, wake and rejoin. On a desktop, background two same-account tabs, verify Away and recovery, receive one notification, and click it to focus the original tab. Repeat on the supported native browsers.
+3. **Browser and store UX.** In disposable browser profiles verify a real wallet provider without granting account access. Use a narrow viewport and a strongly styled host page. During an approved pilot check signed-store upgrade and rollback behavior and coordinate cohort updates using the [transition plan](./PROTOCOL_TRANSITION.md).

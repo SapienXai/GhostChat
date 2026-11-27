@@ -2,10 +2,12 @@
 
 GhostChat 0.6.4 uses JSONR and unversioned wire room IDs. GhostChat 0.7.0 uses validated JSON and v2 room IDs for both Local and Global. People who want to chat together need the same protocol generation. An empty v2 room can also mean that there are no peers on the site. The widget reports the state it can observe, such as waiting for a peer.
 
+The published 0.6.4 Chrome ZIP and the exact 0.7.0 candidate passed three independent same-ID upgrade and rollback runs. Both source origins imported their legacy history. The v2-only message and reaction were still available after a second upgrade. Separate mixed-version profiles exchanged messages with their own rooms and confirmed isolation in both Local and Global. See the [candidate evidence](./CERTIFICATION_0.7.0.md#upgrade-and-migration).
+
 ## Rollout
 
 1. Keep the published update manifest on 0.6.4 while testing. Record ZIP hashes and the candidate commit in the certification report.
-2. Complete the [manual acceptance checklist](./CERTIFICATION_0.7.0.md#manual-acceptance) with the exact packages. Verify two 0.6.4 profiles, one profile of each version, and two 0.7.0 profiles. Include a same-ID upgrade with history on two origins. Preserve the disposable profiles until the rollback check is complete.
+2. Complete the [manual acceptance checklist](./CERTIFICATION_0.7.0.md#manual-acceptance) with the exact packages. Check the signed installation path during an approved pilot and retain the disposable profiles through rollback. The three tested upgrades used unpacked browser profiles.
 3. After production approval, start with a small cohort whose existing chat partners can update together. Verify Local and Global participation, migration, reconnect and delivery before wider distribution. Put the same-version requirement in release and store notes. Suggested copy follows.
 
    > GhostChat 0.7.0 changes how browsers connect. Update together with the people you chat with. After updating, reopen the sites where you used GhostChat so it can import their existing history.

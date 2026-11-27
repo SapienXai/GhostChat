@@ -90,6 +90,7 @@ async function openProfile(
     ]
     context = await chromium.launchPersistentContext(profile, {
       channel: native === 'chrome' ? 'chrome' : native === 'edge' ? 'msedge' : 'chromium',
+      // Edge needs its minimal native startup flags for the widget to initialize in these profiles.
       ignoreDefaultArgs: native === 'edge' ? true : ignoreDefaultArgs,
       executablePath: process.env.GHOSTCHAT_CHROMIUM_PATH,
       headless: true,
@@ -530,8 +531,12 @@ test('long-running two-profile lifecycle and message soak', async () => {
   const b = await openProfile('soak-b', { verifyWorker })
   const evidence = process.env.GHOSTCHAT_SOAK_LOG ?? '.output/certification/soak.jsonl'
   const problems: string[] = []
+  let consoleErrors = 0
   for (const { page } of [a, b]) {
     page.on('pageerror', (error) => problems.push(error.message))
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors++
+    })
   }
   try {
     const site = `soak-${crypto.randomUUID().slice(0, 8)}`
@@ -588,7 +593,8 @@ test('long-running two-profile lifecycle and message soak', async () => {
           connections: observers.length ? connections : undefined,
           pending: await pending.count(),
           process,
-          pageErrors: problems.length
+          pageErrors: problems.length,
+          consoleErrors
         }) + '\n'
       )
       iteration++
@@ -597,7 +603,7 @@ test('long-running two-profile lifecycle and message soak', async () => {
     }
     await appendFile(
       evidence,
-      JSON.stringify({ completedMs: Date.now() - start, iteration, pageErrors: problems }) + '\n'
+      JSON.stringify({ completedMs: Date.now() - start, iteration, pageErrors: problems.length, consoleErrors }) + '\n'
     )
     expect(problems).toEqual([])
     if (stopTimerTrace) {

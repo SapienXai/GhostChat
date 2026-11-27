@@ -1,0 +1,8 @@
+# Storage and migration
+
+- **Profiles** remain under the existing `GHOST_CHAT_USER_INFO` sync key. The reader accepts legacy JSON strings and native objects. The domain-sharing preference defaults to off for existing profiles.
+- **Widget state** uses origin-scoped keys in extension `storage.local`. Valid legacy application state is copied from the newest visible version on first read.
+- **Chat history** uses extension-origin IndexedDB, database `ghostchat`, store `history-v1`. Key scope combines sender origin and history kind. On first visit, the content script collects accessible legacy `GHOST_CHAT_<version>` IndexedDB keys for that origin. The background validates records, strips sensitive metadata, merges by message ID and records the migration in the same transaction. The legacy database stays intact. Chrome documents that Web Storage and IndexedDB accessed from content scripts belong to the host page. [Chrome storage guidance](https://developer.chrome.com/docs/extensions/develop/concepts/storage-and-cookies) Same-origin tabs merge updates transactionally and import new records when extension storage sends a revision event.
+- **Limits** per visited origin are 5,000 local entries, 500 Global entries and 16 MiB per history. The newest valid messages are kept within these limits.
+
+A site could modify old page-origin storage before import. Legacy history is treated as untrusted. Storage blocked by the page/browser or older data on another origin can only be read when that origin and storage become available. Profile sync and the history database are separate, so history does not roam across browser profiles. Rollback to 0.6.4 continues to read its legacy data and cannot see writes made only after the migration.

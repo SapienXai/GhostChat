@@ -157,7 +157,11 @@
       "mdast-util-to-hast@13": "13.2.1",
       "postcss-selector-parser@6": "6.1.5",
       "tar@7": "7.5.21",
-      "shell-quote@1": "1.11.0"
+      "shell-quote@1": "1.11.0",
+      "vite@6": "6.4.4",
+      "rollup@4": "4.59.0",
+      "postcss@8": "8.5.18",
+      "defu@6": "6.1.5"
     },
     "patchedDependencies": {
       "@rtco/client@0.3.2": "patches/@rtco__client@0.3.2.patch"

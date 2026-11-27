@@ -6,7 +6,7 @@ import type { HistoryRequest } from '@/domain/impls/historyStore'
 import type { Message } from '@/domain/MessageList'
 
 interface ProtocolMap {
-  [EVENT.HISTORY_STORAGE]: (request: HistoryRequest) => { entries: Message[]; migrated: boolean } | undefined
+  [EVENT.HISTORY_STORAGE]: (request: HistoryRequest) => { entries: Message[]; migrated: boolean } | null
   [EVENT.OPTIONS_PAGE_OPEN]: () => void
   [EVENT.NOTIFICATION_PUSH]: (message: TextMessage) => void
   [EVENT.NOTIFICATION_CLEAR]: (id: string) => void

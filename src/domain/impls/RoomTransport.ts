@@ -276,7 +276,9 @@ export class RoomTransport<T extends Packet> {
       const message = this.parse(envelope.message)
       if (!message || Date.now() - message.sendTime > 15 * 60_000 || !this.acceptIdentity(message, sender)) return
 
-      const key = `${sender}:${envelope.packetId}`
+      const operation = 'operationId' in message ? message.operationId : undefined
+      const key =
+        typeof operation === 'string' ? `${sender}:reaction:${operation}` : `${sender}:packet:${envelope.packetId}`
       if (!this.accepted.has(key)) {
         this.events.emit('message', message)
         this.accepted.add(key)

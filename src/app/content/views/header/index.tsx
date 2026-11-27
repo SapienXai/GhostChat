@@ -359,6 +359,9 @@ const Header: FC = () => {
               <span className={cn('relative inline-flex size-full rounded-full', connectionDotClass)}></span>
             </span>
             <span>{connectionLabel}</span>
+            <span className="sr-only" role="status">
+              {connectionState === 'failed' ? 'GhostChat could not join the selected room.' : ''}
+            </span>
           </span>
           <HoverCard openDelay={120} closeDelay={80}>
             <HoverCardTrigger asChild>

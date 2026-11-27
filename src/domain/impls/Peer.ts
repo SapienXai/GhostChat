@@ -3,6 +3,7 @@ import { Artico } from '@rtco/client'
 import type { InSignalMessage, Signaling, SignalingEvents } from '@rtco/client'
 import { EventEmitter } from 'eventemitter3'
 import SocketSignaling from './SocketSignaling'
+import { parseTurnConfiguration, rtcConfiguration } from './rtcConfiguration'
 
 export const MAX_ROOM_PEERS = 32
 const MAX_PENDING_ICE_CANDIDATES = 32
@@ -10,7 +11,7 @@ const NEGOTIATION_TIMEOUT_MS = 15_000
 const VALID_PEER_ID = /^[a-zA-Z0-9_-]{1,80}$/
 
 // Scope Artico's listeners and ICE buffers to a single room lifetime.
-class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
+export class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
   private readonly sessions = new Map<
     string,
     {
@@ -112,9 +113,14 @@ class RoomSignaling extends EventEmitter<SignalingEvents> implements Signaling {
 
 export default class Peer extends SocketSignaling {
   private static instance: Peer | undefined
+  private turn: ReturnType<typeof parseTurnConfiguration>
 
   static getInstance() {
     return (Peer.instance ??= new Peer(nanoid(), import.meta.env.WXT_GHOSTCHAT_SIGNALING_URL))
+  }
+
+  configureTurn(value: unknown) {
+    this.turn = parseTurnConfiguration(value)
   }
 
   openRoom(roomId: string) {
@@ -123,7 +129,7 @@ export default class Peer extends SocketSignaling {
       const artico = new Artico({
         signaling,
         debug: 0,
-        rtcConfig: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] }
+        rtcConfig: rtcConfiguration(this.turn)
       })
       const room = artico.join(roomId)
       signaling.onTimeout = (peerId) => room.closePeer(peerId)

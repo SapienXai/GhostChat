@@ -1,7 +1,7 @@
 import { EVENT } from '@/constants/event'
 import { messenger } from '@/messenger'
 import { browser, defineBackground } from '#imports'
-import { createHistoryStore, historyRevisionKey } from '@/domain/impls/historyStore'
+import { createHistoryStore, historyRevisionKey, isHistoryKey } from '@/domain/impls/historyStore'
 import { parseChatMessage, SendType } from '@/domain/protocol/chat'
 import { parseWebUrl } from '@/utils/sharedSiteInfo'
 
@@ -11,11 +11,8 @@ const notificationID = /^ghostchat-message:(\d+):[a-zA-Z0-9_-]{1,80}$/
 export default defineBackground({
   type: 'module',
   main() {
-    browser.action.onClicked.addListener(() => {
-      void browser.runtime.openOptionsPage()
-    })
-
     const history = createHistoryStore()
+    const pendingNotifications = new Set<string>()
     messenger.onMessage(EVENT.HISTORY_STORAGE, async ({ data, sender }) => {
       const url = parseWebUrl(sender.url)
       if (
@@ -23,14 +20,15 @@ export default defineBackground({
         !sender.tab ||
         sender.frameId !== 0 ||
         !url ||
-        !['get', 'merge', 'migrate'].includes(data?.action)
+        !isHistoryKey(data?.key) ||
+        !['get', 'merge', 'migrate'].includes(data.action)
       )
         throw new Error('Invalid history request')
       const saved = await history(url.origin, data)
       if (data.action === 'merge') {
         void browser.storage.local.set({ [historyRevisionKey(url.origin, data.key)]: Date.now() }).catch(() => {})
       }
-      return saved
+      return saved ?? null
     })
 
     messenger.onMessage(EVENT.OPTIONS_PAGE_OPEN, async ({ sender }) => {
@@ -50,13 +48,25 @@ export default defineBackground({
         if (activeWindow.focused) return
       }
 
-      await browser.notifications.create(`${notificationPrefix}${tabId}:${message.id}`, {
-        type: 'basic',
-        iconUrl: browser.runtime.getURL('/icons/icon-48.png'),
-        title: message.username,
-        message: message.body.replace(/!\[[^\]]*\]\(data:[^)]+\)/g, '[image]').slice(0, 240),
-        contextMessage: url.hostname
-      })
+      if (pendingNotifications.has(message.id)) return
+      pendingNotifications.add(message.id)
+      try {
+        const activeIds = await new Promise<string[]>((resolve) => {
+          browser.notifications.getAll((items) => resolve(browser.runtime.lastError ? [] : Object.keys(items)))
+        })
+        if (activeIds.some((id) => id.startsWith(notificationPrefix) && id.endsWith(`:${message.id}`))) {
+          return
+        }
+        await browser.notifications.create(`${notificationPrefix}${tabId}:${message.id}`, {
+          type: 'basic',
+          iconUrl: browser.runtime.getURL('/icons/icon-48.png'),
+          title: message.username,
+          message: message.body.replace(/!\[[^\]]*\]\(data:[^)]+\)/g, '[image]').slice(0, 240),
+          contextMessage: url.hostname
+        })
+      } finally {
+        pendingNotifications.delete(message.id)
+      }
     })
 
     messenger.onMessage(EVENT.NOTIFICATION_CLEAR, async ({ data: id, sender }) => {
@@ -68,6 +78,11 @@ export default defineBackground({
       )
         return
       await browser.notifications.clear(`${notificationPrefix}${sender.tab.id}:${id}`)
+    })
+
+    const toolbarAction = browser.action ?? browser.browserAction
+    toolbarAction?.onClicked.addListener(() => {
+      void browser.runtime.openOptionsPage()
     })
 
     browser.notifications.onClicked.addListener(async (id) => {

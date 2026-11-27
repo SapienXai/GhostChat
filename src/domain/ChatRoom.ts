@@ -571,30 +571,35 @@ const ChatRoomDomain = Remesh.domain({
          * Message chunking to ensure that each message does not exceed WEB_RTC_MAX_MESSAGE_SIZE
          * If the message itself exceeds the size limit, skip syncing that message directly.
          */
-        const pushHistoryMessageList = historyMessages.slice(-200).reduce<SyncHistoryMessage[]>((acc, cur) => {
-          const pushHistoryMessage: SyncHistoryMessage = {
-            ...self,
-            id: nanoid(),
-            sendTime: Date.now(),
-            type: SendType.SyncHistory,
-            messages: [{ ...(cur as NormalMessage), fromInfo: sharedRoomInfo(activeLocalRoomId), delivery: undefined }]
-          }
-          const pushHistoryMessageByteSize = getTextByteSize(JSON.stringify(pushHistoryMessage))
+        const pushHistoryMessageList = [...historyMessages]
+          .sort((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
+          .slice(-200)
+          .reduce<SyncHistoryMessage[]>((acc, cur) => {
+            const pushHistoryMessage: SyncHistoryMessage = {
+              ...self,
+              id: nanoid(),
+              sendTime: Date.now(),
+              type: SendType.SyncHistory,
+              messages: [
+                { ...(cur as NormalMessage), fromInfo: sharedRoomInfo(activeLocalRoomId), delivery: undefined }
+              ]
+            }
+            const pushHistoryMessageByteSize = getTextByteSize(JSON.stringify(pushHistoryMessage))
 
-          if (pushHistoryMessageByteSize < WEB_RTC_MAX_MESSAGE_SIZE - 128) {
-            if (acc.length) {
-              const mergedSize = getTextByteSize(JSON.stringify(acc[acc.length - 1])) + pushHistoryMessageByteSize
-              if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE - 128 && acc[acc.length - 1].messages.length < 64) {
-                acc[acc.length - 1].messages.push(...pushHistoryMessage.messages)
+            if (pushHistoryMessageByteSize < WEB_RTC_MAX_MESSAGE_SIZE - 128) {
+              if (acc.length) {
+                const mergedSize = getTextByteSize(JSON.stringify(acc[acc.length - 1])) + pushHistoryMessageByteSize
+                if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE - 128 && acc[acc.length - 1].messages.length < 64) {
+                  acc[acc.length - 1].messages.push(...pushHistoryMessage.messages)
+                } else {
+                  acc.push(pushHistoryMessage)
+                }
               } else {
                 acc.push(pushHistoryMessage)
               }
-            } else {
-              acc.push(pushHistoryMessage)
             }
-          }
-          return acc
-        }, [])
+            return acc
+          }, [])
 
         return pushHistoryMessageList.map((message) => {
           chatRoomExtern.sendMessage(message, peerId)

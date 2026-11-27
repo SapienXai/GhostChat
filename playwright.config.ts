@@ -7,5 +7,8 @@ export default defineConfig({
   workers: 1,
   reporter: 'list',
   outputDir: process.env.GHOSTCHAT_TEST_RESULTS_DIR ?? '.output/test-results',
-  use: { trace: 'retain-on-failure', screenshot: 'only-on-failure' }
+  use: {
+    trace: process.env.GHOSTCHAT_MATRIX_NO_TRACE === '1' ? 'off' : 'retain-on-failure',
+    screenshot: 'only-on-failure'
+  }
 })

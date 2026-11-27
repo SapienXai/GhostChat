@@ -1,0 +1,77 @@
+name: Extended extension certification
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Certification suite
+        type: choice
+        required: true
+        default: upgrade
+        options: [upgrade, mesh, soak]
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GHOSTCHAT_FIXTURE_EXACT: '1'
+      GHOSTCHAT_MEASURE: live
+      GHOSTCHAT_EXTENSION_DIR: .output/rc-chrome
+      GHOSTCHAT_FIXTURE_TLS_CERT: .output/rc-tls/cert.pem
+      GHOSTCHAT_FIXTURE_TLS_KEY: .output/rc-tls/key.pem
+      GHOSTCHAT_TEST_RESULTS_DIR: .output/extended-playwright
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Build exact package and prepare disposable signaling
+        run: |
+          pnpm release:build-all
+          mkdir -p .output/rc-chrome .output/rc-tls .output/certification
+          pnpm release:verify-local | tee .output/certification/package-checksums.txt
+          unzip -q .output/ghost-chat-0.7.0-chrome.zip -d .output/rc-chrome
+          openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=0.artico.dev \
+            -addext subjectAltName=DNS:0.artico.dev -keyout "$GHOSTCHAT_FIXTURE_TLS_KEY" \
+            -out "$GHOSTCHAT_FIXTURE_TLS_CERT"
+      - name: Published upgrade, rollback and protocol isolation
+        if: inputs.suite == 'upgrade'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GHOSTCHAT_LEGACY_ZIP: .output/ghost-chat-0.6.4-chrome.zip
+          GHOSTCHAT_CANDIDATE_ZIP: .output/ghost-chat-0.7.0-chrome.zip
+        run: |
+          gh release download v0.6.4 --pattern ghost-chat-0.6.4-chrome.zip --dir .output
+          pnpm exec playwright test -g 'exact (published|release ZIPs)' --repeat-each=3
+      - name: Independent profile mesh
+        if: inputs.suite == 'mesh'
+        env:
+          GHOSTCHAT_PEER_LEVELS: 10,20
+          GHOSTCHAT_MATRIX_NO_TRACE: '1'
+          GHOSTCHAT_MATRIX_LOG: .output/certification/mesh.jsonl
+        run: pnpm exec playwright test -g 'independent participant profiles' --repeat-each=3
+      - name: Exact package stability
+        if: inputs.suite == 'soak'
+        env:
+          GHOSTCHAT_SOAK_MINUTES: '60'
+          GHOSTCHAT_SOAK_LOG: .output/certification/soak.jsonl
+        run: pnpm exec playwright test -g 'message soak'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: certification-metrics-${{ github.sha }}
+          path: |
+            .output/certification/package-checksums.txt
+            .output/certification/mesh.jsonl
+            .output/certification/soak.jsonl
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

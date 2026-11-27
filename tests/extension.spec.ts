@@ -3,48 +3,143 @@ import type { Browser } from 'wxt/browser'
 import type { BrowserContext, Page } from '@playwright/test'
 import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
+import { createHash, X509Certificate } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
-import { startSignaling } from './signaling-fixture'
+import { fixtureUsesPackagedSignaling, startSignaling } from './signaling-fixture'
 
 const extension = resolve(process.env.GHOSTCHAT_EXTENSION_DIR ?? '.output/e2e/chrome-mv3')
 const port = Number(process.env.GHOSTCHAT_TEST_PORT ?? 39421)
 const baseline = process.env.GHOSTCHAT_MEASURE === 'baseline'
 const benchmark = process.env.GHOSTCHAT_MEASURE === 'benchmark'
 
-async function openProfile(name: string, settings: { directory?: string; package?: string; seed?: boolean } = {}) {
+async function workerSourceHash(context: BrowserContext, workerUrl: string) {
+  const devtools = await context.browser()!.newBrowserCDPSession()
+  try {
+    const { targetInfos } = await devtools.send('Target.getTargets')
+    const target = targetInfos.find(({ type, url }) => type === 'service_worker' && url === workerUrl)
+    if (!target) throw new Error('Expected extension worker target')
+    const { sessionId } = await devtools.send('Target.attachToTarget', { targetId: target.targetId, flatten: false })
+    const hash = new Promise<string>((resolveHash, reject) => {
+      devtools.on('Target.receivedMessageFromTarget', async (event) => {
+        if (event.sessionId !== sessionId) return
+        const { id, method, params, result, error } = JSON.parse(event.message)
+        if (error) reject(new Error(error.message))
+        if (id === 2) resolveHash(createHash('sha256').update(result.scriptSource).digest('hex'))
+        if (method === 'Debugger.scriptParsed' && params.url === workerUrl) {
+          await devtools
+            .send('Target.sendMessageToTarget', {
+              sessionId,
+              message: JSON.stringify({
+                id: 2,
+                method: 'Debugger.getScriptSource',
+                params: { scriptId: params.scriptId }
+              })
+            })
+            .catch(reject)
+        }
+      })
+    })
+    await devtools.send('Target.sendMessageToTarget', {
+      sessionId,
+      message: JSON.stringify({ id: 1, method: 'Debugger.enable' })
+    })
+    return await hash
+  } finally {
+    await devtools.detach()
+  }
+}
+
+async function openProfile(
+  name: string,
+  settings: { directory?: string; package?: string; seed?: boolean; verifyWorker?: boolean; bfcache?: boolean } = {}
+) {
   const profile = settings.directory ?? (await mkdtemp(join(tmpdir(), 'ghostchat-e2e-')))
   const packagePath = settings.package ?? extension
   let context: BrowserContext | undefined
   const native = process.env.GHOSTCHAT_NATIVE_BROWSER
   try {
+    const fixtureArgs: string[] = []
+    if (fixtureUsesPackagedSignaling()) {
+      const cert = process.env.GHOSTCHAT_FIXTURE_TLS_CERT
+      if (!cert) throw new Error('Packaged signaling fixture requires a certificate')
+      const publicKey = new X509Certificate(await readFile(cert)).publicKey.export({ type: 'spki', format: 'der' })
+      fixtureArgs.push(
+        `--host-resolver-rules=MAP 0.artico.dev 127.0.0.1:${port}`,
+        `--ignore-certificate-errors-spki-list=${createHash('sha256').update(publicKey).digest('base64')}`,
+        '--no-proxy-server'
+      )
+    }
+    const ignoreDefaultArgs = [
+      ...(native ? ['--disable-extensions'] : []),
+      ...(settings.bfcache
+        ? [
+            '--disable-back-forward-cache',
+            '--disable-background-timer-throttling',
+            '--disable-renderer-backgrounding',
+            '--disable-backgrounding-occluded-windows'
+          ]
+        : [])
+    ]
     context = await chromium.launchPersistentContext(profile, {
-      channel: native === 'chrome' ? 'chrome' : 'chromium',
-      ignoreDefaultArgs: native ? ['--disable-extensions'] : undefined,
+      channel: native === 'chrome' ? 'chrome' : native === 'edge' ? 'msedge' : 'chromium',
+      ignoreDefaultArgs,
       executablePath: process.env.GHOSTCHAT_CHROMIUM_PATH,
       headless: true,
       viewport: { width: 1120, height: 800 },
       args: [
+        ...fixtureArgs,
         ...(native
           ? ['--enable-unsafe-extension-debugging']
           : [`--disable-extensions-except=${packagePath}`, `--load-extension=${packagePath}`]),
-        ...(baseline || benchmark || process.env.GHOSTCHAT_MEASURE === 'live'
+        ...(!fixtureUsesPackagedSignaling() && (baseline || benchmark || process.env.GHOSTCHAT_MEASURE === 'live')
           ? []
           : ['--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests'])
       ]
     })
+    let installedId: string | undefined
     if (native) {
       const browser = context.browser()
       if (!browser) throw new Error('Native browser debugging session unavailable')
       const cdp = await browser.newBrowserCDPSession()
-      await cdp.send('Extensions.loadUnpacked', { path: packagePath })
-      console.log(`Native binary: ${browser.version()}`)
+      const installed = await cdp.send('Extensions.loadUnpacked', { path: packagePath })
+      installedId = installed.id
+      await cdp.detach()
+      console.log(`Native ${native} binary: ${browser.version()}`)
     }
-    const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'))
+    const manifest = JSON.parse(await readFile(join(packagePath, 'manifest.json'), 'utf8'))
+    const expectedWorker = (worker: { url(): string }) => {
+      const url = new URL(worker.url())
+      return (
+        url.protocol === 'chrome-extension:' &&
+        (!installedId || url.hostname === installedId) &&
+        url.pathname === `/${manifest.background.service_worker}`
+      )
+    }
+    const worker =
+      context.serviceWorkers().find(expectedWorker) ??
+      (await context.waitForEvent('serviceworker', { predicate: expectedWorker, timeout: 15_000 }))
+    if (settings.verifyWorker || process.env.GHOSTCHAT_DEBUG_WORKER === '1') {
+      const disk = await readFile(join(packagePath, new URL(worker.url()).pathname))
+      const expected = createHash('sha256').update(disk).digest('hex')
+      const running = await workerSourceHash(context, worker.url())
+      const workerVersion = await worker.evaluate(() => {
+        const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+        return chrome.runtime.getManifest().version
+      })
+      console.log('worker package verification', { name, workerVersion, expected, running })
+      if (settings.verifyWorker) {
+        expect(workerVersion).toBe(manifest.version)
+        expect(running).toBe(expected)
+      }
+    }
     const extensionUrl = new URL(worker.url()).origin
     // URL.origin is opaque for the chrome-extension scheme in Node.
     const options = context.pages()[0] ?? (await context.newPage())
     await options.goto(internalOptions(worker.url(), extensionUrl))
+    if (native === 'edge') {
+      expect(await options.evaluate(() => navigator.userAgent)).toContain('Edg/')
+    }
     if (settings.seed !== false)
       await options.evaluate(async (name) => {
         const extensionApi = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
@@ -122,20 +217,28 @@ async function sendText(page: Page, message: string) {
   await composer.press('Enter')
 }
 
-type StoredMessage = { body: string; fromInfo?: { origin?: string } }
+type StoredMessage = {
+  body: string
+  receiveTime?: number
+  fromInfo?: { origin?: string }
+  likeUsers?: { userId: string }[]
+  atUsers?: { userId: string }[]
+  reply?: { userId: string }
+}
+type StoredHistory = { entries: StoredMessage[]; migrated: boolean }
 
-async function historyRecords(options: Page, hostname: string, key: string) {
+async function historyRecord(options: Page, hostname: string, key: string) {
   return await options.evaluate(
     async ({ hostname, key }) => {
-      return await new Promise<StoredMessage[]>((resolve) => {
+      return await new Promise<StoredHistory | null>((resolve) => {
         const open = indexedDB.open('ghostchat')
         open.onupgradeneeded = () => open.transaction?.abort()
-        open.onerror = () => resolve([])
+        open.onerror = () => resolve(null)
         open.onsuccess = () => {
           const db = open.result
           if (!db.objectStoreNames.contains('history-v1')) {
             db.close()
-            resolve([])
+            resolve(null)
             return
           }
           const request = db
@@ -143,18 +246,22 @@ async function historyRecords(options: Page, hostname: string, key: string) {
             .objectStore('history-v1')
             .get(`https://${hostname}.ghostchat-test.example:${key}`)
           request.onsuccess = () => {
-            resolve(request.result?.entries ?? [])
+            resolve(request.result ?? null)
             db.close()
           }
           request.onerror = () => {
             db.close()
-            resolve([])
+            resolve(null)
           }
         }
       })
     },
     { hostname, key }
   )
+}
+
+async function historyRecords(options: Page, hostname: string, key: string) {
+  return (await historyRecord(options, hostname, key))?.entries ?? []
 }
 
 async function messagesInStorage(options: Page, hostname: string, key: string) {
@@ -363,8 +470,9 @@ test('migrates page history once, leaves the original intact and synchronizes tw
 test('release build exchanges a message over public Artico signaling', async () => {
   test.skip(process.env.GHOSTCHAT_MEASURE !== 'live', 'Set GHOSTCHAT_MEASURE=live to use the public service')
   test.setTimeout(45_000)
-  const a = await openProfile('ghostchat-rc-a')
-  const b = await openProfile('ghostchat-rc-b')
+  const verifyWorker = process.env.GHOSTCHAT_RUNTIME_ATTEST === '1'
+  const a = await openProfile('ghostchat-rc-a', { verifyWorker })
+  const b = await openProfile('ghostchat-rc-b', { verifyWorker })
   const room = 'live-' + crypto.randomUUID().slice(0, 12)
   try {
     await Promise.all([openWidget(a.page, room), openWidget(b.page, room)])
@@ -400,15 +508,18 @@ test('long-running two-profile lifecycle and message soak', async () => {
   test.skip(!(minutes > 0), 'Set GHOSTCHAT_SOAK_MINUTES to explicitly run the soak')
   test.setTimeout((minutes + 3) * 60_000)
   const signaling = await startSignaling(port)
-  const a = await openProfile('soak-a')
-  const b = await openProfile('soak-b')
+  const verifyWorker = process.env.GHOSTCHAT_FIXTURE_EXACT === '1'
+  const a = await openProfile('soak-a', { verifyWorker })
+  const b = await openProfile('soak-b', { verifyWorker })
   const evidence = process.env.GHOSTCHAT_SOAK_LOG ?? '.output/certification/soak.jsonl'
   const problems: string[] = []
   for (const { page } of [a, b]) {
     page.on('pageerror', (error) => problems.push(error.message))
   }
   try {
-    await Promise.all([openWidget(a.page, 'soak'), openWidget(b.page, 'soak')])
+    const site = `soak-${crypto.randomUUID().slice(0, 8)}`
+    await Promise.all([openWidget(a.page, site), openWidget(b.page, site)])
+    await expect.poll(() => signaling.io.of('/').sockets.size).toBe(2)
     const session = await a.context.newCDPSession(a.page)
     await session.send('Performance.enable')
     const start = Date.now()
@@ -434,9 +545,13 @@ test('long-running two-profile lifecycle and message soak', async () => {
       )
       const body = `soak-${iteration}-${useGlobal ? 'global' : 'local'}`
       await sendText(a.page, body)
-      await expect(b.page.getByText(body, { exact: true })).toHaveCount(1)
-      await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
+      await expect(b.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
+      const sent = a.page.locator('[data-message-id]').filter({ has: a.page.getByText(body, { exact: true }) })
+      await expect(sent.getByText('Received by a peer', { exact: true })).toBeVisible()
+      const pending = a.page.getByText('Sending…', { exact: true })
+      await expect(pending).toHaveCount(0)
       const { metrics } = await session.send('Performance.getMetrics')
+      const process = await processSample([a, b])
       await appendFile(
         evidence,
         JSON.stringify({
@@ -446,6 +561,9 @@ test('long-running two-profile lifecycle and message soak', async () => {
           sockets: signaling.io.of('/').sockets.size,
           heap: metrics.find(({ name }) => name === 'JSHeapUsedSize')?.value,
           taskSeconds: metrics.find(({ name }) => name === 'TaskDuration')?.value,
+          listeners: metrics.find(({ name }) => name === 'JSEventListeners')?.value,
+          pending: await pending.count(),
+          process,
           pageErrors: problems.length
         }) + '\n'
       )
@@ -496,93 +614,198 @@ test('exact published Chrome ZIP upgrades in place across two origins', async ()
   const newZip = process.env.GHOSTCHAT_CANDIDATE_ZIP
   test.skip(!oldZip || !newZip, 'Both exact ZIP paths are required')
   test.setTimeout(150_000)
+  const digest = async (file: string) =>
+    createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex')
+  const legacyHash = await digest(oldZip!)
+  expect(legacyHash).toBe('490889f74694efa664776635922276ba702065e73aaa24d9e529a82a6546d12d')
+  console.log('Exact package SHA-256', { legacy: legacyHash, candidate: await digest(newZip!) })
   const root = await mkdtemp(join(tmpdir(), 'ghostchat-upgrade-'))
   const aPackage = join(root, 'a-package')
   const bPackage = join(root, 'b-package')
   const aData = join(root, 'a-data')
   const bData = join(root, 'b-data')
+  const username = 'upgrade-owner'
+  const friend = 'upgrade-friend'
+  const nextMessage = 'both profiles upgraded'
+  const token = crypto.randomUUID().slice(0, 8)
+  const sites = [`upgrade-${token}`, `other-${token}`]
+  const key = 'GHOST_CHAT_MESSAGE_LIST'
+  const widgetKey = 'GHOST_CHAT_APP_STATUS'
   const install = async (zip: string, directory: string) => {
     await rm(directory, { force: true, recursive: true })
     await mkdir(directory)
     execFileSync('unzip', ['-q', resolve(zip), '-d', directory])
   }
-  const username = 'upgrade-owner'
-  const token = crypto.randomUUID().slice(0, 8)
-  const sites = [`upgrade-${token}`, `other-${token}`]
-  const key = 'GHOST_CHAT_MESSAGE_LIST'
+  const openApp = (name: string, directory: string, packagePath: string, seed = false) =>
+    openProfile(name, { directory, package: packagePath, seed, verifyWorker: true })
+  const profileState = (options: Page) =>
+    options.evaluate(async () => {
+      const ext = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+      return (await ext.storage.sync.get('GHOST_CHAT_USER_INFO')).GHOST_CHAT_USER_INFO
+    })
+
   let a: Awaited<ReturnType<typeof openProfile>> | undefined
   let b: Awaited<ReturnType<typeof openProfile>> | undefined
+  const signaling = fixtureUsesPackagedSignaling() ? await startSignaling(port) : undefined
   try {
     await Promise.all([install(oldZip!, aPackage), install(oldZip!, bPackage)])
-    a = await openProfile(username, { directory: aData, package: aPackage })
-    b = await openProfile('upgrade-friend', { directory: bData, package: bPackage })
+    a = await openApp(username, aData, aPackage, true)
+    b = await openApp(friend, bData, bPackage, true)
     const stableId = a.extensionId
+    await a.options.evaluate(async () => {
+      const ext = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+      const { GHOST_CHAT_USER_INFO: profile } = await ext.storage.sync.get('GHOST_CHAT_USER_INFO')
+      await ext.storage.sync.set({
+        GHOST_CHAT_USER_INFO: {
+          ...profile,
+          avatar:
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfp8AAAAASUVORK5CYII=',
+          themeMode: 'dark',
+          notificationType: 'all'
+        }
+      })
+    })
+    const profile = await profileState(a.options)
+    const widgetStates = []
     for (const [index, site] of sites.entries()) {
       await Promise.all([openWidget(a.page, site), openWidget(b.page, site)])
       await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
       await sendText(b.page, `legacy exchange ${index}`)
-      await expect(a.page.getByText(`legacy exchange ${index}`, { exact: true })).toBeVisible()
+      await expect(a.page.getByText(`legacy exchange ${index}`, { exact: true })).toHaveCount(1)
       await expect
         .poll(async () => JSON.stringify((await legacyHistory(a!.page)).values))
         .toContain(`legacy exchange ${index}`)
+      const launcher = a.page.locator('ghost-chat button:has(video)')
+      const readWidget = () =>
+        a!.page.evaluate((key) => {
+          const legacyKey = Object.keys(localStorage).find(
+            (name) => name === `GHOST_CHAT_0.6.4:${key}` || name === `GHOST_CHAT_0.6.4::${key}`
+          )
+          return JSON.parse((legacyKey && localStorage.getItem(legacyKey)) || 'null')
+        }, widgetKey)
+      const initialPosition = (await readWidget())?.position
+      const bounds = (await launcher.boundingBox())!
+      const x = bounds.x + bounds.width / 2
+      const y = bounds.y + bounds.height / 2
+      await a.page.mouse.move(x, y)
+      await a.page.mouse.down()
+      await a.page.mouse.move(x - 90 - index * 30, y - 58, { steps: 5 })
+      await a.page.mouse.up()
+      await expect
+        .poll(async () => (await readWidget())?.position?.x ?? Infinity)
+        .toBeLessThan(initialPosition?.x ?? 1020)
+      widgetStates.push(await readWidget())
     }
     await a.close()
     a = undefined
     await install(newZip!, aPackage)
-    a = await openProfile(username, { directory: aData, package: aPackage, seed: false })
+    a = await openApp(username, aData, aPackage)
     expect(a.extensionId).toBe(stableId)
-    expect(
-      await a.options.evaluate(async () => {
-        const ext = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
-        const { GHOST_CHAT_USER_INFO: profile } = await ext.storage.sync.get('GHOST_CHAT_USER_INFO')
-        return { version: ext.runtime.getManifest().version, name: profile?.name }
-      })
-    ).toEqual({ version: '0.7.0', name: username })
+    expect(await profileState(a.options)).toEqual(profile)
+
     for (const [index, site] of sites.entries()) {
-      await openWidget(a.page, site)
-      expect(JSON.stringify((await legacyHistory(a.page)).values)).toContain(`legacy exchange ${index}`)
-      await expect(a.page.getByText(`legacy exchange ${index}`, { exact: true })).toHaveCount(1)
-      await expect.poll(() => messagesInStorage(a!.options, site, key)).toContain(`legacy exchange ${index}`)
-      expect(
-        await a.page.evaluate(async (key) => {
-          return await new Promise<boolean>((resolve, reject) => {
-            const open = indexedDB.open('keyval-store', 1)
-            open.onsuccess = () => {
-              const db = open.result
-              const keys = db.transaction('keyval').objectStore('keyval').getAllKeys()
-              keys.onsuccess = () => {
-                resolve(keys.result.some((item) => String(item).includes(key)))
-                db.close()
-              }
-              keys.onerror = () => reject(keys.error)
+      const legacyText = `legacy exchange ${index}`
+      const extensionWidgetKey = `GHOST_CHAT:https://${site}.ghostchat-test.example:${widgetKey}`
+      if (index === 1) {
+        expect(await historyRecord(a.options, site, key)).toBeNull()
+        await a.worker.evaluate((historyKey) => {
+          const worker = globalThis as typeof globalThis & { abortedGhostChatTestMigration?: boolean }
+          const put = IDBObjectStore.prototype.put
+          IDBObjectStore.prototype.put = function (value, key) {
+            const request = put.call(this, value, key)
+            if (key === historyKey && value?.migrated) {
+              IDBObjectStore.prototype.put = put
+              worker.abortedGhostChatTestMigration = true
+              this.transaction.abort()
             }
-            open.onerror = () => reject(open.error)
-          })
-        }, 'GHOST_CHAT_0.6.4')
-      ).toBe(true)
+            return request
+          }
+        }, `https://${site}.ghostchat-test.example:${key}`)
+      }
+      // Verify the imported open state before interacting with the launcher.
+      await a.page.goto(`https://${site}.ghostchat-test.example/`)
+      await expect(a.page.locator('ghost-chat textarea')).toBeVisible()
+      await expect(a.page.getByText(legacyText, { exact: true })).toHaveCount(1)
+      expect(JSON.stringify((await legacyHistory(a.page)).values)).toContain(legacyText)
+      await expect.poll(async () => await historyRecord(a!.options, site, key)).toMatchObject({ migrated: true })
+      await expect
+        .poll(() =>
+          a!.options.evaluate(async (key) => {
+            const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+            return (await chrome.storage.local.get(key))[key]
+          }, extensionWidgetKey)
+        )
+        .toMatchObject({ open: true, position: widgetStates[index].position })
+      if (index === 1) {
+        expect(
+          await a.worker.evaluate(
+            () =>
+              (globalThis as typeof globalThis & { abortedGhostChatTestMigration?: boolean })
+                .abortedGhostChatTestMigration
+          )
+        ).toBe(true)
+        const cdp = await a.context.newCDPSession(a.page)
+        await cdp.send('ServiceWorker.enable')
+        await cdp.send('ServiceWorker.stopAllWorkers')
+        await cdp.detach()
+        await a.page.reload()
+        await expect(a.page.getByText(legacyText, { exact: true })).toHaveCount(1)
+        console.log('Aborted migration transaction retried successfully and survived a worker restart')
+      }
     }
+
     await b.close()
     b = undefined
     await install(newZip!, bPackage)
-    b = await openProfile('upgrade-friend', { directory: bData, package: bPackage, seed: false })
+    b = await openApp(friend, bData, bPackage)
     await openWidget(b.page, sites[1])
     await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
-    await sendText(a.page, 'both profiles upgraded')
-    await expect(b.page.getByText('both profiles upgraded', { exact: true })).toBeVisible()
+    await sendText(a.page, nextMessage)
+    const received = b.page.locator('[data-message-id]').filter({ hasText: nextMessage })
+    await expect(received).toHaveCount(1)
     await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
-    await expect.poll(() => messagesInStorage(a!.options, sites[1], key)).toContain('both profiles upgraded')
-    await a.close()
-    a = undefined
-    a = await openProfile(username, { directory: aData, package: aPackage, seed: false })
-    expect(a.extensionId).toBe(stableId)
-    await openWidget(a.page, sites[1])
-    await expect(a.page.getByText('both profiles upgraded', { exact: true })).toHaveCount(1)
-    console.log(
-      `Same extension ID ${stableId}, actual legacy traffic, two origin migrations and browser restart passed`
-    )
+    await received.locator('button:has(svg.lucide-thumbs-up)').click()
+    const expectNewHistory = async (options: Page) => {
+      await expect
+        .poll(async () => (await historyRecords(options, sites[1], key)).filter(({ body }) => body === nextMessage))
+        .toMatchObject([{ likeUsers: [{ userId: friend }] }])
+    }
+    await expectNewHistory(a.options)
+    await expectNewHistory(b.options)
+
+    for (const [version, zip] of [
+      ['0.7.0', newZip!],
+      ['0.6.4', oldZip!],
+      ['0.7.0', newZip!]
+    ]) {
+      await a.close()
+      a = undefined
+      await install(zip, aPackage)
+      a = await openApp(username, aData, aPackage)
+      expect(a.extensionId).toBe(stableId)
+      expect(await profileState(a.options)).toEqual(profile)
+      for (const [index, site] of sites.entries()) {
+        const legacyText = `legacy exchange ${index}`
+        await openWidget(a.page, site)
+        await expect(a.page.getByText(legacyText, { exact: true })).toHaveCount(1)
+        expect(JSON.stringify((await legacyHistory(a.page)).values)).toContain(legacyText)
+        if (version === '0.7.0') {
+          const legacyEntries = (await historyRecords(a.options, site, key)).filter(({ body }) => body === legacyText)
+          expect(legacyEntries).toHaveLength(1)
+        }
+      }
+      await expectNewHistory(a.options)
+      await expect(a.page.getByText(nextMessage, { exact: true })).toHaveCount(version === '0.7.0' ? 1 : 0)
+      console.log('Verified retained data after launch', { version })
+    }
   } finally {
     await Promise.all([a?.close(), b?.close()])
-    await rm(root, { recursive: true, force: true })
+    await signaling?.close()
+    if (process.env.GHOSTCHAT_KEEP_UPGRADE_PROFILES === '1')
+      console.log('Disposable upgrade profiles retained at', root)
+    else await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -596,6 +819,7 @@ test('exact release ZIPs keep legacy and v2 live rooms isolated', async () => {
   const newPath = join(root, 'new')
   let oldProfile: Awaited<ReturnType<typeof openProfile>> | undefined
   let newProfile: Awaited<ReturnType<typeof openProfile>> | undefined
+  const signaling = fixtureUsesPackagedSignaling() ? await startSignaling(port) : undefined
   try {
     execFileSync('unzip', ['-q', resolve(oldZip!), '-d', oldPath])
     execFileSync('unzip', ['-q', resolve(newZip!), '-d', newPath])
@@ -612,65 +836,245 @@ test('exact release ZIPs keep legacy and v2 live rooms isolated', async () => {
     await expect(newProfile.page.getByText('legacy isolated message', { exact: true })).toHaveCount(0)
   } finally {
     await Promise.all([oldProfile?.close(), newProfile?.close()])
+    await signaling?.close()
     await rm(root, { recursive: true, force: true })
   }
 })
+
+async function processSample(profiles: Awaited<ReturnType<typeof openProfile>>[]) {
+  const samples = await Promise.all(
+    profiles.map(async ({ context }) => {
+      const session = await context.browser()!.newBrowserCDPSession()
+      try {
+        return (await session.send('SystemInfo.getProcessInfo')).processInfo
+      } finally {
+        await session.detach()
+      }
+    })
+  )
+  const processes = samples.flat()
+  const rss = execFileSync('ps', ['-o', 'rss=', '-p', processes.map(({ id }) => id).join(',')], {
+    encoding: 'utf8'
+  })
+  return {
+    sampledAt: Date.now(),
+    processes: processes.length,
+    rssKiB: rss
+      .trim()
+      .split(/\s+/)
+      .reduce((total, value) => total + Number(value), 0),
+    cpuSeconds: processes.reduce((total, entry) => total + entry.cpuTime, 0)
+  }
+}
+
+async function onlineCount(page: Page) {
+  const button = await page.getByRole('button', { name: /^ONLINE/i }).ariaSnapshot()
+  // NumberFlow exposes one accessibility text node per digit.
+  return Number(button.match(/ONLINE\s*([\d ]+)/i)?.[1]?.replace(/\D/g, '') ?? 0)
+}
+
+async function browserIceStates(context: BrowserContext) {
+  const page = await context.newPage()
+  try {
+    await page.goto('chrome://webrtc-internals/')
+    const moduleUrl = 'chrome://webrtc-internals/dump_creator.js'
+    return await page.evaluate(async (url) => {
+      const { peerConnectionDataStore } = await import(url)
+      type Connection = { toJSON(): { updateLog: { type: string; value: string }[] } }
+      const records = Object.values(peerConnectionDataStore) as Connection[]
+      const states = records.map((record) => {
+        const { updateLog } = record.toJSON()
+        return updateLog.findLast(({ type }) => type === 'oniceconnectionstatechange')?.value ?? 'unknown'
+      })
+      return Object.fromEntries(
+        [...new Set(states)].map((state) => [state, states.filter((item) => item === state).length])
+      )
+    }, moduleUrl)
+  } finally {
+    await page.close()
+  }
+}
 
 test('real WebRTC reachability with independent participant profiles', async () => {
   const levels = (process.env.GHOSTCHAT_PEER_LEVELS ?? '')
     .split(',')
     .map(Number)
-    .filter((n) => n >= 2 && n <= 20)
+    .filter((n) => Number.isInteger(n) && n >= 2 && n <= 40)
   test.skip(!levels.length, 'Set GHOSTCHAT_PEER_LEVELS for a controlled browser load run')
-  test.setTimeout(240_000)
+  test.setTimeout(180_000 * levels.length)
   const signaling = await startSignaling(port)
+  const evidence = process.env.GHOSTCHAT_MATRIX_LOG
+  const historyKey = 'GHOST_CHAT_MESSAGE_LIST'
   try {
     for (const count of levels) {
       const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
+      const site = `participants-${count}`
+      const canFillMesh = count <= 33
       try {
+        console.log(`Opening ${count} independent browser profiles`)
         for (let index = 0; index < count; index++) profiles.push(await openProfile(`load-${index}`))
+        const before = await processSample(profiles)
         const started = Date.now()
-        await Promise.all(profiles.map(({ page }) => openWidget(page, `participants-${count}`)))
-        const readiness = await Promise.allSettled(
-          profiles.map(({ page }) =>
-            expect(page.getByRole('button', { name: new RegExp(`^ONLINE\\s*${count}$`, 'i') })).toBeVisible({
-              timeout: 25_000
+        await Promise.all(profiles.map(({ page }) => openWidget(page, site)))
+        const onlineCounts = () => Promise.all(profiles.map(({ page }) => onlineCount(page)))
+        const readiness = canFillMesh
+          ? await expect
+              .poll(onlineCounts, { timeout: 25_000 })
+              .toEqual(Array(count).fill(count))
+              .then(
+                () => true,
+                () => false
+              )
+          : await expect
+              .poll(async () => Math.min(...(await onlineCounts())), { timeout: 25_000 })
+              .toBeGreaterThan(1)
+              .then(
+                () => true,
+                () => false
+              )
+        const readyMs = Date.now() - started
+        const beforeDeliveryOnline = await onlineCounts()
+        const sentAt: number[] = []
+        const bodies = profiles.map((_, index) => `mesh-${count}-sender-${index}`)
+        for (const [index, { page }] of profiles.entries()) {
+          sentAt[index] = Date.now()
+          await sendText(page, bodies[index])
+        }
+        const readMatrix = async () =>
+          await Promise.all(
+            profiles.map(async ({ options }) => {
+              const entries = await historyRecords(options, site, historyKey)
+              return bodies.map((body, index) => {
+                const copies = entries.filter((entry) => entry.body === body)
+                const receiveTime = copies[0]?.receiveTime
+                return { copies: copies.length, ms: receiveTime && receiveTime - sentAt[index] }
+              })
             })
           )
-        )
-        const readyMs = Date.now() - started
-        const body = `scale broadcast ${count}`
-        const beginMessage = Date.now()
-        await sendText(profiles[0].page, body)
-        const receivers = profiles.slice(1)
-        const delivery = await Promise.allSettled(
-          receivers.map(({ page }) => expect(page.getByText(body, { exact: true })).toHaveCount(1))
-        )
-        const reached = delivery.filter((result) => result.status === 'fulfilled').length
-        const allPeersReady = readiness.every((result) => result.status === 'fulfilled')
-        const online = await Promise.all(
-          profiles.map(({ page }) => page.getByRole('button', { name: /^ONLINE/i }).innerText())
-        )
-        const ack = profiles[0].page.getByText('Received by a peer').last()
-        const acknowledged = ack.waitFor({ state: 'visible' }).then(
-          () => true,
-          () => false
-        )
-        console.log(
-          JSON.stringify({
-            participants: count,
-            reached,
-            allPeersReady,
-            online,
-            readyMs,
-            broadcastMs: Date.now() - beginMessage,
-            signalingSockets: signaling.io.of('/').sockets.size,
-            acknowledged: await acknowledged
+        if (canFillMesh) {
+          await expect
+            .poll(
+              async () => {
+                const rows = await readMatrix()
+                return rows.every((row) => row.every(({ copies }) => copies === 1))
+              },
+              { timeout: 15_000 }
+            )
+            .toBe(true)
+            .catch(() => {})
+        }
+        const acked = await Promise.all(
+          profiles.map(async ({ page }, index) => {
+            const message = page
+              .locator('[data-message-id]')
+              .filter({ has: page.getByText(bodies[index], { exact: true }) })
+            try {
+              await expect(message.getByText('Received by a peer', { exact: true })).toBeVisible({ timeout: 5_000 })
+              return true
+            } catch {
+              return false
+            }
           })
         )
-        expect.soft(allPeersReady, `Full mesh with ${count} profiles`).toBe(true)
-        expect.soft(reached, `Unique recipients with ${count} profiles`).toBe(count - 1)
-        expect.soft(await acknowledged, `Sender ACK with ${count} profiles`).toBe(true)
+        const matrix = await readMatrix()
+        const after = await processSample(profiles)
+        const ice = []
+        if (process.env.GHOSTCHAT_MATRIX_ICE === '1') {
+          for (const { context } of profiles) {
+            try {
+              ice.push(await browserIceStates(context))
+            } catch {
+              ice.push(null)
+            }
+          }
+        }
+        const ownMessages = matrix.filter((row, index) => row[index].copies === 1).length
+        const missing = matrix.reduce(
+          (total, row, receiver) =>
+            total + row.filter(({ copies }, sender) => receiver !== sender && copies === 0).length,
+          0
+        )
+        const duplicates = matrix.reduce(
+          (total, row) => total + row.reduce((extra, { copies }) => extra + Math.max(0, copies - 1), 0),
+          0
+        )
+        const latency = matrix
+          .flatMap((row, receiver) =>
+            row.flatMap(({ ms }, sender) => (receiver !== sender && typeof ms === 'number' && ms >= 0 ? [ms] : []))
+          )
+          .sort((a, b) => a - b)
+        const sockets = signaling.io.of('/').sockets.size
+        const signalingCounts = signaling.snapshot()
+        let reconnected = false
+        let recoveryError: string | undefined
+        if (canFillMesh && readiness) {
+          const socket = [...signaling.io.of('/').sockets.values()][0]
+          socket.conn.close()
+          try {
+            await expect
+              .poll(
+                async () => {
+                  const replacement = [...signaling.io.of('/').sockets.values()].some(
+                    (next) => next.id !== socket.id && next.handshake.query.id === socket.handshake.query.id
+                  )
+                  return replacement && (await onlineCounts()).every((online) => online === count)
+                },
+                { timeout: 25_000 }
+              )
+              .toBe(true)
+            await sendText(profiles[0].page, 'mesh-recovery')
+            await expect
+              .poll(
+                async () =>
+                  await Promise.all(
+                    profiles.map(
+                      async ({ options }) =>
+                        (await messagesInStorage(options, site, historyKey)).filter((item) => item === 'mesh-recovery')
+                          .length
+                    )
+                  ),
+                { timeout: 15_000 }
+              )
+              .toEqual(Array(count).fill(1))
+            reconnected = true
+          } catch (error) {
+            recoveryError = error instanceof Error ? error.message : String(error)
+          }
+        }
+        const report = {
+          participants: count,
+          readyMs,
+          readiness,
+          beforeDeliveryOnline,
+          ownMessages,
+          missing,
+          duplicates,
+          acked,
+          p50Ms: latency[Math.floor(latency.length / 2)],
+          p95Ms: latency[Math.floor(latency.length * 0.95)],
+          maxMs: latency.at(-1),
+          reconnected,
+          recoveryError,
+          sockets,
+          signalingCounts,
+          ice,
+          before,
+          after,
+          cpuPercentDuringRun:
+            (100 * (after.cpuSeconds - before.cpuSeconds)) / ((after.sampledAt - before.sampledAt) / 1000),
+          matrix
+        }
+        if (evidence) await appendFile(evidence, JSON.stringify(report) + '\n')
+        console.log(JSON.stringify({ ...report, matrix: undefined }))
+        expect.soft(readiness, `Readiness with ${count} profiles`).toBe(true)
+        expect.soft(ownMessages, 'Each sender persisted its own message once').toBe(count)
+        expect.soft(acked.filter(Boolean), 'Each sender received an application ACK').toHaveLength(count)
+        expect.soft(duplicates, 'Duplicate persisted messages').toBe(0)
+        expect.soft(Math.max(...beforeDeliveryOnline), '32 remote sessions plus self').toBeLessThanOrEqual(33)
+        if (canFillMesh) {
+          expect.soft(missing, `Missing all-to-all deliveries with ${count} profiles`).toBe(0)
+          expect.soft(reconnected, 'Full mesh and delivery after isolated socket interruption').toBe(true)
+        }
       } finally {
         await Promise.all(profiles.map(({ close }) => close()))
       }
@@ -685,24 +1089,41 @@ test('tab scaling resource measurements with the widget closed and open', async 
   test.skip(process.env.GHOSTCHAT_TAB_MATRIX !== '1', 'Enable the explicit 20-tab measurement')
   test.setTimeout(150_000)
   const signaling = await startSignaling(port)
-  const user = await openProfile('tabs')
+  const user = await openProfile('tabs', { bfcache: true })
   const pages: Page[] = []
   try {
     const cdp = await user.context.newCDPSession(user.page)
+    const browser = await user.context.browser()!.newBrowserCDPSession()
     await cdp.send('Performance.enable')
     const sample = async () => {
+      const resourcesBefore = await processSample([user])
       const before = await cdp.send('Performance.getMetrics')
       await new Promise((sleep) => setTimeout(sleep, 1500))
       const after = await cdp.send('Performance.getMetrics')
+      const resourcesAfter = await processSample([user])
       const metric = (data: typeof after, name: string) => data.metrics.find((item) => item.name === name)?.value ?? 0
       return {
         heap: metric(after, 'JSHeapUsedSize'),
-        taskMsOver1500: Math.round((metric(after, 'TaskDuration') - metric(before, 'TaskDuration')) * 1000)
+        taskMsOver1500: Math.round((metric(after, 'TaskDuration') - metric(before, 'TaskDuration')) * 1000),
+        rssKiB: resourcesAfter.rssKiB,
+        processes: resourcesAfter.processes,
+        cpuPercent:
+          (100 * (resourcesAfter.cpuSeconds - resourcesBefore.cpuSeconds)) /
+          ((resourcesAfter.sampledAt - resourcesBefore.sampledAt) / 1000)
       }
     }
     for (const count of levels) {
       while (pages.length < count) {
-        const page = pages.length ? await user.context.newPage() : user.page
+        let page: Page
+        if (pages.length === 1) {
+          const secondWindow = user.context.waitForEvent('page')
+          await browser.send('Target.createTarget', { url: 'about:blank', newWindow: true })
+          page = await secondWindow
+          const windowSession = await user.context.newCDPSession(page)
+          const window = await windowSession.send('Browser.getWindowForTarget')
+          expect(window.windowId).not.toBe((await cdp.send('Browser.getWindowForTarget')).windowId)
+          await windowSession.detach()
+        } else page = pages.length ? await user.context.newPage() : user.page
         await page.goto(`https://tabs-${pages.length % 3}.ghostchat-test.example/`)
         await expect(page.locator('ghost-chat button:has(video)')).toBeVisible()
         pages.push(page)
@@ -713,6 +1134,21 @@ test('tab scaling resource measurements with the widget closed and open', async 
       for (const page of originTabs) await page.locator('ghost-chat button:has(video)').click()
       await Promise.all(pages.map((page) => expect(page.locator('ghost-chat textarea')).toBeVisible()))
       await expect(user.page.getByRole('button', { name: /^ONLINE\s*1$/i })).toBeVisible()
+      if (count === 5) {
+        const text = 'shared tab history'
+        await sendText(user.page, text)
+        for (const page of [pages[0], pages[3]]) {
+          await expect(page.locator('[data-message-id]').getByText(text, { exact: true })).toHaveCount(1)
+        }
+        await expect
+          .poll(
+            async () =>
+              (await messagesInStorage(user.options, 'tabs-0', 'GHOST_CHAT_MESSAGE_LIST')).filter(
+                (body) => body === text
+              ).length
+          )
+          .toBe(1)
+      }
       const open = await sample()
       console.log(JSON.stringify({ tabs: count, signalingSockets: signaling.io.of('/').sockets.size, closed, open }))
       for (const page of originTabs) await page.locator('ghost-chat button:has(video)').click()
@@ -765,13 +1201,218 @@ test('two receiving tabs register one notification per message', async () => {
   }
 })
 
+test('exact widget interactions preserve chat and discovery features', async () => {
+  test.skip(process.env.GHOSTCHAT_PARITY !== '1', 'Explicit browser feature acceptance')
+  test.setTimeout(120_000)
+  const signaling = await startSignaling(port)
+  const a = await openProfile('parity-alice')
+  const b = await openProfile('parity-bob')
+  const png = {
+    name: 'ghostchat-test.png',
+    mimeType: 'image/png',
+    buffer: await readFile(join(extension, 'icons/icon-48.png'))
+  }
+  const site = 'feature-parity'
+  const row = (page: Page, text: string) =>
+    page.locator('[data-message-id]').filter({ has: page.getByText(text, { exact: true }) })
+  try {
+    await test.step('custom avatar, options and theme', async () => {
+      await a.options.locator('input[type=file]').setInputFiles(png)
+      await a.options.getByRole('radio', { name: 'Dark' }).click()
+      await a.options.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect
+        .poll(() =>
+          a.options.evaluate(async () => {
+            const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+            const { GHOST_CHAT_USER_INFO: profile } = await chrome.storage.sync.get('GHOST_CHAT_USER_INFO')
+            return { avatar: profile?.avatar?.startsWith('data:image/') === true, theme: profile?.themeMode }
+          })
+        )
+        .toEqual({ avatar: true, theme: 'dark' })
+      await a.page.setViewportSize({ width: 1500, height: 900 })
+      await b.page.addInitScript(() => {
+        Object.defineProperty(window, 'ethereum', { value: { isMetaMask: true }, configurable: true })
+      })
+      await Promise.all([openWidget(a.page, site), openWidget(b.page, site)])
+      await expect(a.page.locator('ghost-chat #app')).toHaveClass(/\bdark\b/)
+      for (const [choice, expected] of [
+        ['Light', 'light'],
+        ['System', 'dark']
+      ]) {
+        await a.page.emulateMedia({ colorScheme: 'dark' })
+        await a.options.getByRole('radio', { name: choice }).click()
+        await a.options.getByRole('button', { name: 'Save', exact: true }).click()
+        await expect(a.page.locator('ghost-chat #app')).toHaveClass(new RegExp('\\b' + expected + '\\b'))
+      }
+    })
+    await test.step('launcher drag and panel resize', async () => {
+      const move = async (locator: ReturnType<Page['locator']>, dx: number, dy: number) => {
+        const bounds = (await locator.boundingBox())!
+        const x = bounds.x + bounds.width / 2
+        const y = bounds.y + bounds.height / 2
+        await a.page.mouse.move(x, y)
+        await a.page.mouse.down()
+        await a.page.mouse.move(x + dx, y + dy, { steps: 6 })
+        await a.page.mouse.up()
+        return bounds
+      }
+      const launcher = a.page.getByRole('button', { name: 'Close GhostChat' })
+      const original = await move(launcher, -90, -52)
+      await expect.poll(async () => (await launcher.boundingBox())?.x ?? Infinity).toBeLessThan(original.x - 30)
+      const handle = a.page.locator('ghost-chat .cursor-ew-resize')
+      const panel = handle.locator('..')
+      const width = (await panel.boundingBox())!.width
+      await move(handle, -64, 0)
+      await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBeGreaterThan(width + 20)
+    })
+    await test.step('wallet context, simulated presence and leaderboards', async () => {
+      await b.page.getByRole('button', { name: /^(?:Site signals|Signals \d+\/100)$/i }).click()
+      await expect(b.page.getByText('Wallet provider detected', { exact: true })).toBeVisible()
+      await b.page.locator('ghost-chat textarea').click()
+      for (const scope of ['Local', 'Global']) {
+        if (scope === 'Global') await a.page.getByRole('switch', { name: /local and global/i }).click()
+        await a.page.getByRole('button', { name: /^ONLINE/i }).focus()
+        await expect(a.page.getByText('Simulated bots', { exact: true })).toBeVisible()
+        await expect(a.page.getByText('Simulated AI', { exact: true })).toBeVisible()
+        await a.page.locator('ghost-chat textarea').focus()
+      }
+      await a.page.getByRole('button', { name: 'Trending', exact: true }).click()
+      await expect(a.page.getByText('Global Trending Projects', { exact: true })).toBeVisible()
+      await a.page.getByRole('button', { name: 'New & Rising', exact: true }).click()
+      await expect(a.page.getByText('New & Rising Projects', { exact: true })).toBeVisible()
+      await a.page.getByRole('switch', { name: /local and global/i }).click()
+      await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    })
+    await test.step('typing, formatted text, reply, mention and reaction', async () => {
+      const composer = a.page.locator('ghost-chat textarea')
+      await composer.fill('**parity formatted**')
+      await expect(b.page.getByText('parity-alice is typing...', { exact: true })).toBeVisible()
+      await composer.press('Enter')
+      await expect(row(b.page, 'parity formatted').locator('strong')).toHaveText('parity formatted')
+      await row(b.page, 'parity formatted').getByRole('button', { name: 'Reply' }).click()
+      await expect(b.page.getByText('Replying to parity-alice', { exact: true })).toBeVisible()
+      const reply = b.page.locator('ghost-chat textarea')
+      await reply.pressSequentially('@a')
+      await expect(b.page.getByText('parity-alice', { exact: true }).last()).toBeVisible()
+      await reply.press('Enter')
+      await expect(reply).toHaveValue(/@parity-alice/)
+      await reply.pressSequentially('reply fixture')
+      await reply.press('Enter')
+      await expect
+        .poll(async () =>
+          (await historyRecords(a.options, site, 'GHOST_CHAT_MESSAGE_LIST')).find(({ body }) =>
+            body.includes('reply fixture')
+          )
+        )
+        .toMatchObject({ atUsers: [{ userId: 'parity-alice' }], reply: { userId: 'parity-alice' } })
+      await row(b.page, 'parity formatted').locator('button:has(svg.lucide-thumbs-up)').click()
+      await expect
+        .poll(
+          async () =>
+            (await historyRecords(a.options, site, 'GHOST_CHAT_MESSAGE_LIST')).find(
+              ({ body }) => body === '**parity formatted**'
+            )?.likeUsers?.[0]?.userId
+        )
+        .toBe('parity-bob')
+    })
+    await test.step('inline image and consent for external image', async () => {
+      const chooser = a.page.waitForEvent('filechooser')
+      await a.page.locator('ghost-chat button:has(svg.lucide-image)').click()
+      await (await chooser).setFiles(png)
+      const input = a.page.locator('ghost-chat textarea')
+      await expect(input).toHaveValue(/!\[Image\]\(hash:/)
+      await input.press('Enter')
+      await expect(b.page.locator('[data-message-id] img[alt="Image"]')).toBeVisible()
+      let externalRequests = 0
+      await b.context.route('https://image.ghostchat-test.example/fixture.png', (route) => {
+        externalRequests++
+        return route.fulfill({ contentType: 'image/png', body: png.buffer })
+      })
+      await sendText(a.page, '![External fixture](https://image.ghostchat-test.example/fixture.png)')
+      const external = b.page.getByRole('link', { name: 'External fixture', exact: true })
+      await expect(external).toBeVisible()
+      expect(externalRequests).toBe(0)
+      const opened = b.page.waitForEvent('popup')
+      await external.click()
+      const image = await opened
+      await expect.poll(() => externalRequests).toBe(1)
+      await image.close()
+    })
+    await test.step('Danmaku and background away state', async () => {
+      await b.options.getByRole('checkbox', { name: 'Enable Danmaku' }).check()
+      await b.options.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect
+        .poll(() =>
+          b.options.evaluate(async () => {
+            const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+            return (await chrome.storage.sync.get('GHOST_CHAT_USER_INFO')).GHOST_CHAT_USER_INFO?.danmakuEnabled
+          })
+        )
+        .toBe(true)
+      await b.page.bringToFront()
+      await b.page.reload()
+      await expect(b.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+      await sendText(a.page, 'parity danmaku')
+      await expect(row(b.page, 'parity danmaku')).toHaveCount(1)
+      await expect(b.page.getByText('parity danmaku', { exact: true })).toHaveCount(2)
+      await b.options.bringToFront()
+      await expect.poll(() => b.page.evaluate(() => document.hidden)).toBe(true)
+      await a.page.getByRole('button', { name: /^ONLINE/i }).focus()
+      await expect(a.page.getByText('(Away)', { exact: true })).toBeVisible({ timeout: 35_000 })
+      await b.page.bringToFront()
+      await expect(a.page.getByText('(Away)', { exact: true })).toHaveCount(0)
+    })
+    await test.step('Ghost Town actions and suggested room navigation', async () => {
+      await b.options.getByRole('checkbox', { name: 'Share site activity in Global' }).check()
+      await b.options.getByRole('button', { name: 'Save', exact: true }).click()
+      await openWidget(b.page, 'parity-active')
+      await openWidget(a.page, 'parity-empty')
+      await expect(a.page.getByText('Active Rooms', { exact: true })).toBeVisible()
+      const active = a.page.getByRole('button', { name: /parity-active\.ghostchat-test\.example/i })
+      await expect(active).toBeVisible()
+      const openActive = a.page.waitForEvent('popup')
+      await active.click()
+      const activePage = await openActive
+      expect(new URL(activePage.url()).hostname).toBe('parity-active.ghostchat-test.example')
+      await activePage.close()
+      const suggested = a.page
+        .getByText('Suggested Rooms', { exact: true })
+        .locator('../..')
+        .getByRole('button')
+        .first()
+      const host = (await suggested.innerText()).split('\n')[0].trim()
+      await a.context.route(`https://${host}/**`, (route) => route.fulfill({ body: 'Suggested room test' }))
+      const opened = a.page.waitForEvent('popup')
+      await suggested.click()
+      const room = await opened
+      expect(new URL(room.url()).hostname).toBe(host)
+      await room.close()
+      await expect(a.page.locator('[data-message-id]')).toHaveCount(0)
+      await a.page.getByRole('button', { name: /Start the first message/ }).click()
+      await expect(a.page.locator('[data-message-id]')).toHaveCount(1)
+      await expect(a.page.locator('ghost-chat textarea')).toBeFocused()
+      await openWidget(a.page, 'parity-lobby')
+      await a.page.getByRole('button', { name: /Join Global Lobby/ }).click()
+      await expect(a.page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'true')
+    })
+  } finally {
+    await Promise.all([a.close(), b.close()])
+    await signaling.close()
+  }
+})
+
 test('browser freeze and service worker restart preserve recovery and history', async () => {
   test.skip(process.env.GHOSTCHAT_LIFECYCLE !== '1', 'Explicit Chromium lifecycle test')
   test.setTimeout(90_000)
   const signaling = await startSignaling(port)
-  const a = await openProfile('lifecycle-a')
+  const a = await openProfile('lifecycle-a', { bfcache: true })
   const b = await openProfile('lifecycle-b')
   try {
+    await a.page.addInitScript(() => {
+      addEventListener('pageshow', (event) => {
+        ;(window as typeof window & { ghostchatTestBFCache?: boolean }).ghostchatTestBFCache = event.persisted
+      })
+    })
     await Promise.all([openWidget(a.page, 'lifecycle'), openWidget(b.page, 'lifecycle')])
     await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
     await sendText(b.page, 'before Chromium freeze')
@@ -793,7 +1434,25 @@ test('browser freeze and service worker restart preserve recovery and history', 
     await openWidget(a.page, 'lifecycle')
     await expect(a.page.getByText('before Chromium freeze', { exact: true })).toHaveCount(1)
     await expect(a.page.getByText('after Chromium resume', { exact: true })).toHaveCount(1)
-    console.log('Controlled CDP freeze, WebSocket interruption, resume, service-worker stop and history reload passed.')
+    await a.context.setOffline(true)
+    await expect(a.page.getByText('P2P Offline', { exact: true })).toBeVisible()
+    await a.context.setOffline(false)
+    await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await a.page.goto('https://lifecycle-away.ghostchat-test.example/')
+    await a.page.evaluate(() => {
+      setTimeout(() => history.back(), 0)
+    })
+    await expect
+      .poll(() => a.page.evaluate(() => location.hostname).catch(() => ''))
+      .toBe('lifecycle.ghostchat-test.example')
+    await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await sendText(b.page, 'after offline and back navigation')
+    await expect(a.page.getByText('after offline and back navigation', { exact: true })).toHaveCount(1)
+    const restoredFromCache = await a.page.evaluate(
+      () => (window as typeof window & { ghostchatTestBFCache?: boolean }).ghostchatTestBFCache === true
+    )
+    console.log('Chromium lifecycle checks', { restoredFromCache })
+    expect(restoredFromCache).toBe(true)
   } finally {
     await Promise.all([a.close(), b.close()])
     await signaling.close()

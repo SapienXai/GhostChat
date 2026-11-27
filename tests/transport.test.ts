@@ -1,0 +1,89 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { EventEmitter } from 'eventemitter3'
+import type { Room } from '@rtco/client'
+import type Peer from '../src/domain/impls/Peer'
+import { RoomTransport } from '../src/domain/impls/RoomTransport'
+import { parseChatMessage, SendType } from '../src/domain/protocol/chat'
+
+class TestRoom extends EventEmitter {
+  sent: { data: string; target: string }[] = []
+  constructor(readonly id: string) {
+    super()
+  }
+  send(data: string, target: string) {
+    this.sent.push({ data, target })
+  }
+}
+
+class TestPeer extends EventEmitter {
+  id = 'local-peer'
+  state = 'ready'
+  rooms: TestRoom[] = []
+  users = 0
+  acquire() {
+    this.users++
+  }
+  release() {
+    this.users--
+  }
+  openRoom(id: string) {
+    const room = new TestRoom(id)
+    this.rooms.push(room)
+    return { room: room as unknown as Room, close: () => {} }
+  }
+}
+
+const user = { id: 'presence-id', userId: 'a-user', username: 'A User', userAvatar: '', peerId: 'remote-peer' }
+const now = Date.now()
+const text = { ...user, id: 'message', type: SendType.Text as const, body: 'hello', atUsers: [], sendTime: now }
+const presence = { ...user, type: SendType.SyncUser, joinTime: now, sendTime: now, lastMessageTime: 0 }
+const packet = (packetId: string, message: unknown) => JSON.stringify({ packetId, message })
+
+test('transport validates sender claims and acknowledges a retransmission without emitting it twice', () => {
+  const peer = new TestPeer()
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'local-room', parseChatMessage)
+  const seen: string[] = []
+  transport.onMessage((message) => seen.push(message.id))
+  transport.joinRoom()
+  const room = peer.rooms[0]
+  room.emit('join', 'remote-peer')
+  room.emit('message', packet('bad', { ...presence, peerId: 'wrong-peer' }), 'remote-peer')
+  room.emit('message', packet('presence', presence), 'remote-peer')
+  room.emit('message', packet('text', { ...text, userId: 'spoof' }), 'remote-peer')
+  room.emit('message', packet('text', text), 'remote-peer')
+  room.emit('message', packet('text', text), 'remote-peer')
+  room.emit('message', '{bad-json', 'remote-peer')
+  assert.deepEqual(seen, ['presence-id', 'message'])
+  assert.equal(room.sent.filter(({ data }) => JSON.parse(data).ack === 'text').length, 2)
+  transport.leaveRoom()
+  assert.equal(peer.users, 0)
+})
+
+test('room switches cancel stale pending sends and acknowledgements are scoped to the connected peer', () => {
+  const peer = new TestPeer()
+  let roomId = 'room-a'
+  const transport = new RoomTransport(peer as unknown as Peer, () => roomId, parseChatMessage)
+  const states: string[] = []
+  transport.onDelivery(({ state }) => states.push(state))
+  transport.joinRoom()
+  const oldRoom = peer.rooms[0]
+  oldRoom.emit('join', 'remote-peer')
+  const message = { ...text, peerId: 'local-peer' }
+  assert.equal(transport.sendMessage(message, undefined, true), 'sending')
+  const { packetId } = JSON.parse(oldRoom.sent[0].data)
+  oldRoom.emit('message', JSON.stringify({ ack: packetId }), 'wrong-peer')
+  assert.deepEqual(states, [])
+  oldRoom.emit('message', JSON.stringify({ ack: packetId }), 'remote-peer')
+  assert.deepEqual(states, ['acknowledged'])
+  assert.equal(transport.sendMessage(message, undefined, true), 'sending')
+  roomId = 'room-b'
+  transport.switchRoom()
+  assert.deepEqual(states, ['acknowledged', 'unconfirmed'])
+  assert.equal(peer.rooms[1].sent.length, 0)
+  assert.equal(transport.sendMessage(message, undefined, true), 'local')
+  peer.emit('disconnect')
+  peer.emit('connect')
+  assert.equal(peer.rooms[2].id, 'room-b')
+  transport.leaveRoom()
+})

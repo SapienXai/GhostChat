@@ -1,0 +1,38 @@
+name: Prepare release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version already committed in package.json
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: node -e 'if (require("./package.json").version !== process.env.EXPECTED_VERSION) process.exit(1)'
+      - run: pnpm release:build-all
+      - run: pnpm release:verify-local
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: |
+            .output/ghost-chat-*-chrome.zip
+            .output/ghost-chat-*-edge.zip
+            .output/ghost-chat-*-firefox.zip
+          if-no-files-found: error

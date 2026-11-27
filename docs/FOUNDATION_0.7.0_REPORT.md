@@ -30,7 +30,7 @@ Feature inventory includes the floating widget, Local and Global chat, presence,
 | Rankings, risk signals, privacy transforms, oversized/malformed input, sender binding, scoped retries | Unit and integration tests |
 | Firefox | Exact ZIP loaded as a temporary add-on in Firefox 159.0; widget opened |
 | Chrome, Edge, Firefox packaging | ZIP integrity, manifest and file checks. Edge build also tested under Chromium; native Edge engine session still pending. |
-| Notifications, host-page CSS isolation, device/network matrix, wallet variants, advanced chat gestures | Manual cross-browser coverage remains open. See the test checklist. |
+| Notifications and UI isolation | Chromium registered an extension notification for a background tab. A 390×760 Chromium viewport passed aggressive host CSS, host input, SPA routing and click-to-open external images. OS notification interaction and broader cross-browser coverage remain open. |
 
 ## Before and after
 

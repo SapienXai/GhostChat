@@ -210,6 +210,11 @@ test('independent profiles exchange 100 messages with WebRTC, isolate domain roo
     for (const page of [a.page, b.page]) {
       await page.getByRole('switch', { name: /local and global/i }).click()
     }
+    await Promise.all(
+      [a.page, b.page].map((page) =>
+        expect(page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+      )
+    )
     await sendText(a.page, 'explicit-global')
     await expect
       .poll(async () => await messagesInStorage(b.options, 'room-b', globalKey), { timeout: 10_000 })
@@ -218,15 +223,15 @@ test('independent profiles exchange 100 messages with WebRTC, isolate domain roo
     for (let retry = 0; retry < 2; retry++) {
       for (const socket of signaling.io.of('/').sockets.values()) socket.conn.close()
       await expect.poll(() => signaling.io.of('/').sockets.size, { timeout: 15_000 }).toBe(2)
-      await expect
-        .poll(
-          async () => {
-            await sendText(b.page, `reconnected-${retry}`)
-            return (await messagesInStorage(a.options, 'room-a', globalKey)).includes(`reconnected-${retry}`)
-          },
-          { timeout: 15_000, intervals: [1200] }
+      await Promise.all(
+        [a.page, b.page].map((page) =>
+          expect(page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
         )
-        .toBe(true)
+      )
+      await sendText(b.page, `reconnected-${retry}`)
+      await expect
+        .poll(async () => await messagesInStorage(a.options, 'room-a', globalKey), { timeout: 15_000 })
+        .toContain(`reconnected-${retry}`)
     }
   } finally {
     await Promise.all([a.close(), b.close()])

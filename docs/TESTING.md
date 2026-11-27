@@ -8,6 +8,7 @@ pnpm lint
 pnpm check
 pnpm test
 pnpm audit --prod --audit-level high
+pnpm audit --audit-level critical
 pnpm exec playwright install chromium firefox
 pnpm release:build-all
 pnpm release:verify-local

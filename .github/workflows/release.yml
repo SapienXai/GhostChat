@@ -35,4 +35,5 @@ jobs:
             .output/ghost-chat-*-chrome.zip
             .output/ghost-chat-*-edge.zip
             .output/ghost-chat-*-firefox.zip
+          include-hidden-files: true
           if-no-files-found: error

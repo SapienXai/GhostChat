@@ -60,7 +60,7 @@ The production archives are byte-for-byte identical across two consecutive runs 
 
 ## Verification and readiness
 
-- Frozen install, strict non-mutating lint, TypeScript, unit/integration, dependency audit and manifest/artifact verification passed locally.
+- Frozen install, strict non-mutating lint, TypeScript, unit/integration, production dependency audit and manifest/artifact verification passed locally. The full audit prompted removal of the old task runner and targeted tar and shell-quote patches. CI gates critical alerts across the full graph. The resulting full audit reported zero critical alerts. High-severity advisories remain in inherited development tooling, including Vite and dependencies of the upstream extension publisher.
 - Browser automation covers three controlled Chromium scenarios, one public Artico round trip and one exact-package Firefox smoke. Browser tests use disposable profiles.
 - Published 0.6.4 update URLs returned HTTP 200 for the release page and all platform ZIPs. Candidate package version is 0.7.0 and public update metadata still points to 0.6.4.
 - 0.6.x and 0.7.0 use separate live rooms. Users in a conversation need the same protocol generation.

@@ -79,7 +79,7 @@ importers:
         specifier: ^1.3.2
         version: 1.3.2
       '@rtco/client':
-        specifier: ^0.3.2
+        specifier: 0.3.2
         version: 0.3.2(patch_hash=31ae1f8637f36aa52e84876f455265b1fe8fbe0cd93204bd5d0b9a8485a59bbe)
       '@tailwindcss/typography':
         specifier: ^0.5.16

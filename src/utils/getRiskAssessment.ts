@@ -2,7 +2,7 @@ import type { SiteInfo } from './getSiteInfo'
 import type { Web3Context } from './detectWeb3'
 import type { WalletInfo } from './getWalletInfo'
 
-type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH'
+type RiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN'
 
 export interface RiskReason {
   label: string
@@ -28,7 +28,7 @@ const hasIpHostname = (hostname: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(hostn
 
 const SUSPICIOUS_KEYWORDS = ['airdrop', 'claim', 'verify', 'walletconnect', 'seed', 'bonus', 'mint-now', 'free-mint']
 const RISKY_TLDS = ['xyz', 'top', 'click', 'gq', 'tk', 'work', 'zip', 'mov']
-const TRUSTED_WEB3_HOSTS = new Set([
+const RECOGNIZED_WEB3_HOSTS = new Set([
   'uniswap.org',
   'app.uniswap.org',
   'opensea.io',
@@ -61,8 +61,7 @@ export const getRiskAssessment = ({ siteInfo, web3, walletInfo }: Input): RiskAs
     score -= 28
     reasons.push({ label: 'Insecure connection', detail: 'Site is not using HTTPS.', impact: -28 })
   } else {
-    score += 5
-    reasons.push({ label: 'Secure transport', detail: 'Connection uses HTTPS.', impact: 5 })
+    reasons.push({ label: 'HTTPS transport', detail: 'HTTPS describes transport only.', impact: 0 })
   }
 
   if (hostname.includes('xn--')) {
@@ -107,38 +106,35 @@ export const getRiskAssessment = ({ siteInfo, web3, walletInfo }: Input): RiskAs
   }
 
   if (web3.isWeb3Site) {
-    if (TRUSTED_WEB3_HOSTS.has(hostname)) {
-      score += 10
+    if (RECOGNIZED_WEB3_HOSTS.has(hostname)) {
       reasons.push({
         label: 'Established protocol domain',
         detail: `Recognized known ${web3.platform ?? 'web3'} domain.`,
-        impact: 10
+        impact: 0
       })
     } else {
       score -= 6
       reasons.push({
         label: 'Unrecognized Web3 domain',
-        detail: 'Web3 context detected on a domain outside trusted list.',
+        detail: 'Web3 context detected on a domain outside the recognized domain list.',
         impact: -6
       })
     }
   }
 
   if (web3.contractAddress) {
-    score += 4
     reasons.push({
       label: 'Contract context available',
       detail: 'A contract address was detected from URL context.',
-      impact: 4
+      impact: 0
     })
   }
 
   if (walletInfo?.isDetected) {
-    score += 2
     reasons.push({
       label: 'Wallet provider detected',
-      detail: `Detected provider: ${walletInfo.provider ?? 'unknown'}.`,
-      impact: 2
+      detail: `Page-reported provider: ${walletInfo.provider ?? 'unknown'}.`,
+      impact: 0
     })
   }
 
@@ -166,7 +162,13 @@ export const getRiskAssessment = ({ siteInfo, web3, walletInfo }: Input): RiskAs
   }
 
   const normalizedScore = clamp(Math.round(score), 0, 100)
-  const level: RiskLevel = normalizedScore >= 75 ? 'LOW' : normalizedScore >= 45 ? 'MEDIUM' : 'HIGH'
+  const level: RiskLevel = !reasons.some((reason) => reason.impact < 0)
+    ? 'UNKNOWN'
+    : normalizedScore >= 75
+      ? 'LOW'
+      : normalizedScore >= 45
+        ? 'MEDIUM'
+        : 'HIGH'
   const sortedReasons = [...reasons].sort((a, b) => Math.abs(b.impact) - Math.abs(a.impact))
 
   return {

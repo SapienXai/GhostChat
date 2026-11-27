@@ -1,69 +1,188 @@
-import { createStorage } from 'unstorage'
-import indexedDbDriver from 'unstorage/drivers/indexedb'
-import localStorageDriver from 'unstorage/drivers/localstorage'
+import { keys, get as getLegacyEntry } from 'idb-keyval'
+import { browser } from 'wxt/browser'
 import { LocalStorageExtern, IndexDBStorageExtern, BrowserSyncStorageExtern } from '@/domain/externs/Storage'
-import { STORAGE_NAME } from '@/constants/config'
-import webExtensionDriver from '@/utils/webExtensionDriver'
-
-import type { Storage } from '@/domain/externs/Storage'
+import type { StorageValue } from '@/domain/externs/Storage'
+import {
+  APP_STATUS_STORAGE_KEY,
+  GLOBAL_MESSAGE_LIST_STORAGE_KEY,
+  MESSAGE_LIST_STORAGE_KEY,
+  STORAGE_NAME,
+  USER_INFO_STORAGE_KEY
+} from '@/constants/config'
 import { EVENT } from '@/constants/event'
+import { messenger } from '@/messenger'
+import type { Message } from '../MessageList'
+import type { HistoryKey } from './historyStore'
+import { historyLimit, historyRevisionKey, isHistoryKey, legacyEntries } from './historyStore'
 
-/**
- * Waiting to be resolved
- * @see https://github.com/unjs/unstorage/issues/277
- * */
+const legacyKeyPattern = /^GHOST_CHAT_\d+\.\d+\.\d+(?::){1,2}/
 
-export const localStorage = createStorage({
-  driver: localStorageDriver({ base: `${STORAGE_NAME}:` })
-})
-
-export const indexDBStorage = createStorage({
-  driver: indexedDbDriver({ base: `${STORAGE_NAME}:` })
-})
-
-export const browserSyncStorage = createStorage({
-  driver: webExtensionDriver({ storageArea: 'sync' })
-})
+function checkedKey<T extends StorageValue>(value: unknown): T | null {
+  return (value ?? null) as T | null
+}
 
 export const LocalStorageImpl = LocalStorageExtern.impl({
   name: STORAGE_NAME,
-  get: localStorage.getItem,
-  set: localStorage.setItem,
-  remove: localStorage.removeItem,
-  clear: localStorage.clear,
-  watch: async (callback) => {
-    const unwatch = await localStorage.watch(callback)
-
-    /**
-     * Because the storage event cannot be triggered in the same browsing context
-     * it is necessary to listen for click events from DanmukuMessage.
-     * @see https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event
-     */
-    addEventListener(EVENT.APP_OPEN, callback)
-    return async () => {
-      removeEventListener(EVENT.APP_OPEN, callback)
-      return unwatch()
+  async get<T extends StorageValue>(key: string) {
+    const scopedKey = `${STORAGE_NAME}:${location.origin}:${key}`
+    const saved = (await browser.storage.local.get(scopedKey))[scopedKey]
+    if (saved !== undefined || key !== APP_STATUS_STORAGE_KEY) return checkedKey<T>(saved)
+    try {
+      const legacy = Object.keys(window.localStorage)
+        .filter((name) => legacyKeyPattern.test(name) && name.endsWith(':' + key))
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+      for (const legacyKey of legacy) {
+        const item = JSON.parse(window.localStorage.getItem(legacyKey) ?? 'null')
+        if (
+          item &&
+          typeof item.open === 'boolean' &&
+          Number.isSafeInteger(item.unread) &&
+          item.unread >= 0 &&
+          Number.isFinite(item.position?.x) &&
+          Number.isFinite(item.position?.y)
+        ) {
+          await browser.storage.local.set({ [scopedKey]: item })
+          return checkedKey<T>(item)
+        }
+      }
+    } catch {
+      /* Legacy page storage may be disabled or corrupt. */
     }
+    return null
   },
-  unwatch: localStorage.unwatch
+  async set(key, value) {
+    await browser.storage.local.set({ [`${STORAGE_NAME}:${location.origin}:${key}`]: value })
+  },
+  async remove(key) {
+    await browser.storage.local.remove(`${STORAGE_NAME}:${location.origin}:${key}`)
+  },
+  async clear() {
+    await browser.storage.local.remove(`${STORAGE_NAME}:${location.origin}:${APP_STATUS_STORAGE_KEY}`)
+  },
+  async watch(callback) {
+    const scopedKey = `${STORAGE_NAME}:${location.origin}:${APP_STATUS_STORAGE_KEY}`
+    const listener = (changes: Record<string, unknown>) => {
+      if (Object.hasOwn(changes, scopedKey)) callback()
+    }
+    browser.storage.local.onChanged.addListener(listener)
+    return async () => browser.storage.local.onChanged.removeListener(listener)
+  },
+  unwatch: async () => {}
 })
+
+const committed = new Map<HistoryKey, Map<string, string>>()
+const bootstraps = new Map<HistoryKey, Promise<Message[]>>()
+
+async function historyFor(key: HistoryKey) {
+  const current = await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'get' })
+  if (current?.migrated) return current.entries
+  const entries: Message[] = []
+  try {
+    const matching = (await keys())
+      .filter(
+        (value): value is string =>
+          typeof value === 'string' && legacyKeyPattern.test(value) && value.endsWith(':' + key)
+      )
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    const seen = new Set<string>()
+    for (const legacyKey of matching) {
+      for (const item of legacyEntries(await getLegacyEntry(legacyKey), key)) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        entries.push(item)
+      }
+    }
+  } catch {
+    return current?.entries ?? []
+  }
+  entries.sort((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
+  const migrated = await messenger.sendMessage(EVENT.HISTORY_STORAGE, {
+    key,
+    action: 'migrate',
+    entries: entries.slice(-historyLimit(key))
+  })
+  return migrated?.entries ?? []
+}
+
+function bootstrap(key: HistoryKey) {
+  let load = bootstraps.get(key)
+  if (!load) {
+    load = historyFor(key).then((items) => {
+      committed.set(key, new Map(items.map((item) => [item.id, JSON.stringify(item)])))
+      return items
+    })
+    bootstraps.set(key, load)
+    void load.catch(() => {
+      bootstraps.delete(key)
+    })
+  }
+  return load
+}
 
 export const IndexDBStorageImpl = IndexDBStorageExtern.impl({
   name: STORAGE_NAME,
-  get: indexDBStorage.getItem,
-  set: indexDBStorage.setItem,
-  remove: indexDBStorage.removeItem,
-  clear: indexDBStorage.clear,
-  watch: indexDBStorage.watch as Storage['watch'],
-  unwatch: indexDBStorage.unwatch
+  async get<T extends StorageValue>(key: string) {
+    if (!isHistoryKey(key)) return null
+    const load = bootstraps.get(key)
+    if (!load) return checkedKey<T>(await bootstrap(key))
+    await load
+    const latest = await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'get' })
+    return checkedKey<T>(latest?.entries ?? [])
+  },
+  async set(key, value) {
+    if (!isHistoryKey(key) || !Array.isArray(value)) return
+    await bootstrap(key)
+    const known = committed.get(key)!
+    const entries = (value as Message[]).filter((item) => known.get(item.id) !== JSON.stringify(item))
+    if (!entries.length) return
+    await messenger.sendMessage(EVENT.HISTORY_STORAGE, { key, action: 'merge', entries })
+    for (const item of entries) known.set(item.id, JSON.stringify(item))
+    const live = new Set(value.map((item) => item.id))
+    for (const id of known.keys()) if (!live.has(id)) known.delete(id)
+  },
+  async remove() {},
+  async clear() {},
+  async watch(callback) {
+    const keys = [MESSAGE_LIST_STORAGE_KEY, GLOBAL_MESSAGE_LIST_STORAGE_KEY].map((key) =>
+      historyRevisionKey(location.origin, key)
+    )
+    const listener = (changes: Record<string, unknown>) => {
+      if (keys.some((key) => Object.hasOwn(changes, key))) callback()
+    }
+    browser.storage.local.onChanged.addListener(listener)
+    return async () => browser.storage.local.onChanged.removeListener(listener)
+  },
+  async unwatch() {}
 })
 
 export const BrowserSyncStorageImpl = BrowserSyncStorageExtern.impl({
   name: STORAGE_NAME,
-  get: browserSyncStorage.getItem,
-  set: browserSyncStorage.setItem,
-  remove: browserSyncStorage.removeItem,
-  clear: browserSyncStorage.clear,
-  watch: browserSyncStorage.watch as Storage['watch'],
-  unwatch: browserSyncStorage.unwatch
+  async get<T extends StorageValue>(key: string) {
+    const value = (await browser.storage.sync.get(key))[key]
+    if (typeof value === 'string') {
+      try {
+        return checkedKey<T>(JSON.parse(value))
+      } catch {
+        return null
+      }
+    }
+    return checkedKey<T>(value)
+  },
+  async set(key, value) {
+    await browser.storage.sync.set({ [key]: value })
+  },
+  async remove(key) {
+    await browser.storage.sync.remove(key)
+  },
+  async clear() {
+    await browser.storage.sync.clear()
+  },
+  async watch(callback) {
+    const listener = (changes: Record<string, unknown>) => {
+      if (Object.hasOwn(changes, USER_INFO_STORAGE_KEY)) callback()
+    }
+    browser.storage.sync.onChanged.addListener(listener)
+    return async () => browser.storage.sync.onChanged.removeListener(listener)
+  },
+  async unwatch() {}
 })

@@ -1,5 +1,5 @@
 import { type RemeshEvent, type RemeshAction, type RemeshDomainContext, type RemeshExtern } from 'remesh'
-import { from, map, Observable, switchMap } from 'rxjs'
+import { auditTime, catchError, concatMap, from, map, Observable, of, switchMap } from 'rxjs'
 
 import type { Storage, StorageValue } from '@/domain/externs/Storage'
 
@@ -24,7 +24,10 @@ export default class StorageEffect {
     this.domain.effect({
       name: 'FormStorageToStateEffect',
       impl: () => {
-        return from(this.storage.get<T>(this.key)).pipe(map((value) => callback(value)))
+        return from(this.storage.get<T>(this.key)).pipe(
+          catchError(() => of(null)),
+          map((value) => callback(value))
+        )
       }
     })
     return this
@@ -35,8 +38,12 @@ export default class StorageEffect {
       name: 'FormStateToStorageEffect',
       impl: ({ fromEvent }) => {
         return fromEvent(event).pipe(
-          switchMap(async (value) => {
-            await this.storage.set(this.key, value)
+          concatMap(async (value) => {
+            try {
+              await this.storage.set(this.key, value)
+            } catch (error) {
+              console.warn('GhostChat could not persist ' + this.key, error)
+            }
             return null
           })
         )
@@ -49,12 +56,12 @@ export default class StorageEffect {
     this.domain.effect({
       name: 'WatchStorageToStateEffect',
       impl: () => {
-        // TODO: Report the bug to https://github.com/unjs/unstorage
         return new Observable<void>((observer) => {
           const unwatchPromise = this.storage.watch(() => observer.next())
           return () => unwatchPromise.then((unwatch) => unwatch())
         }).pipe(
-          switchMap(() => from(this.storage.get<T | null>(this.key))),
+          auditTime(120),
+          switchMap(() => from(this.storage.get<T | null>(this.key)).pipe(catchError(() => of(null)))),
           map(callback)
         )
       }

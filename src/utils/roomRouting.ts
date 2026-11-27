@@ -61,5 +61,5 @@ export const parseRoomId = (roomId: string): ParsedRoomId | null => {
 }
 
 export const toTransportRoomId = (roomId: RoomId) => {
-  return stringToHex(roomId)
+  return stringToHex(`v2:${roomId}`)
 }

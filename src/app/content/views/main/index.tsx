@@ -117,7 +117,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
 
       return activeLocalRoomId === currentDomainRoomId
     })
-    .toSorted((a, b) => a.sendTime - b.sendTime)
+    .toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
   const globalMessageList = globalTextMessageList
     .map((message) => ({
       ...message,
@@ -139,7 +139,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
       like: false,
       hate: false
     }))
-    .toSorted((a, b) => a.sendTime - b.sendTime)
+    .toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
   const localScopedGlobalMessageList =
     activeLocalRoomId !== currentDomainRoomId
       ? []
@@ -159,7 +159,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
     for (const message of localMessageList) {
       merged.set(message.id, message)
     }
-    return [...merged.values()].toSorted((a, b) => a.sendTime - b.sendTime)
+    return [...merged.values()].toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
   })()
 
   const messageList = roomScope === 'global' ? globalMessageList : localCombinedMessageList
@@ -360,7 +360,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
       </div>
 
       {activeTab === 'chat' ? (
-        <MessageList>
+        <MessageList messageCount={messageList.length}>
           {ENABLE_GHOST_TOWN_CTA && isEmptyRoom && (
             <GhostTownCtaPanel
               suggestedRooms={suggestedRoomsWithSignals}

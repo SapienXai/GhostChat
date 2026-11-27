@@ -206,8 +206,8 @@ const Footer: FC = () => {
     const newMessage = { body: transformedMessage, atUsers, reply: replyTarget ?? undefined }
     const byteSize = getTextByteSize(JSON.stringify(newMessage))
 
-    if (byteSize > WEB_RTC_MAX_MESSAGE_SIZE) {
-      return send(toastDomain.command.WarningCommand('Message size cannot exceed 256KiB.'))
+    if (byteSize > WEB_RTC_MAX_MESSAGE_SIZE - 9_216) {
+      return send(toastDomain.command.WarningCommand('Message is too large. Try a smaller image or shorter reply.'))
     }
 
     const payload = {
@@ -226,6 +226,7 @@ const Footer: FC = () => {
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return
     if (autoCompleteListShow && autoCompleteList.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const length = autoCompleteList.length

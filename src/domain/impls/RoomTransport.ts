@@ -1,0 +1,275 @@
+import { EventEmitter } from 'eventemitter3'
+import { nanoid } from 'nanoid'
+import type { Room } from '@rtco/client'
+import type Peer from './Peer'
+import { withinWireLimit } from '../protocol/limits'
+import { safePeerAvatar } from '../../utils/sharedSiteInfo'
+
+export type Delivery = 'sending' | 'acknowledged' | 'local' | 'unconfirmed'
+export type DeliveryUpdate = { id: string; state: Delivery }
+export type Unsubscribe = () => void
+type Packet = {
+  type: string
+  id: string
+  userId: string
+  username: string
+  userAvatar: string
+  sendTime: number
+  peerId?: string
+}
+
+interface Events<T> {
+  ready: (roomId: string) => void
+  message: (message: T) => void
+  join: (peerId: string) => void
+  leave: (peerId: string) => void
+  error: (error: Error) => void
+  delivery: (update: DeliveryUpdate) => void
+}
+
+interface Pending {
+  targets: Set<string>
+  messageId: string
+  timer: ReturnType<typeof setTimeout>
+}
+
+const MAX_PENDING = 32
+const MAX_RECENT_PACKETS = 2048
+const MAX_PEER_PACKETS = 400
+
+export class RoomTransport<T extends Packet> {
+  private readonly events = new EventEmitter<Events<T>>()
+  private active?: { room: Room; close: () => void }
+  private requested = false
+  private readonly readyPeers = new Set<string>()
+  private readonly accepted = new Set<string>()
+  private readonly identities = new Map<string, string>()
+  private readonly rate = new Map<string, { since: number; packets: number; bytes: number }>()
+  private readonly pending = new Map<string, Pending>()
+
+  constructor(
+    private readonly peer: Pick<Peer, 'id' | 'state' | 'acquire' | 'release' | 'on' | 'off' | 'openRoom'>,
+    private readonly currentRoomId: () => string,
+    private readonly parse: (value: unknown) => T | null
+  ) {}
+
+  get peerId() {
+    return this.peer.id
+  }
+
+  joinRoom = () => {
+    if (this.requested) return
+    this.requested = true
+    this.peer.on('connect', this.connect)
+    this.peer.on('disconnect', this.onDisconnect)
+    this.peer.on('error', this.onPeerError)
+    this.peer.acquire()
+    if (this.peer.state === 'ready') this.connect()
+  }
+
+  switchRoom() {
+    this.closeRoom()
+    if (this.requested && this.peer.state === 'ready') this.connect()
+  }
+
+  leaveRoom = () => {
+    if (!this.requested) return
+    this.requested = false
+    this.closeRoom()
+    this.peer.off('connect', this.connect)
+    this.peer.off('disconnect', this.onDisconnect)
+    this.peer.off('error', this.onPeerError)
+    this.peer.release()
+  }
+
+  onReady = (callback: Events<T>['ready']) => {
+    this.events.on('ready', callback)
+    if (this.active) callback(this.active.room.id)
+    return () => {
+      this.events.off('ready', callback)
+    }
+  }
+  onMessage = (callback: Events<T>['message']) => {
+    this.events.on('message', callback)
+    return () => {
+      this.events.off('message', callback)
+    }
+  }
+  onJoinRoom = (callback: Events<T>['join']) => {
+    this.events.on('join', callback)
+    return () => {
+      this.events.off('join', callback)
+    }
+  }
+  onLeaveRoom = (callback: Events<T>['leave']) => {
+    this.events.on('leave', callback)
+    return () => {
+      this.events.off('leave', callback)
+    }
+  }
+  onError = (callback: Events<T>['error']) => {
+    this.events.on('error', callback)
+    return () => {
+      this.events.off('error', callback)
+    }
+  }
+
+  onDelivery = (callback: Events<T>['delivery']) => {
+    this.events.on('delivery', callback)
+    return () => {
+      this.events.off('delivery', callback)
+    }
+  }
+
+  sendMessage = (message: T, target?: string | string[], confirm = false): Delivery => {
+    const parsed = this.parse(message)
+    if (!parsed) return 'unconfirmed'
+    const room = this.active?.room
+    const targets = (target == null ? [...this.readyPeers] : [target].flat()).filter((id) => this.readyPeers.has(id))
+    const packetId = nanoid()
+    const wire = JSON.stringify({ packetId, message: parsed })
+    if (!withinWireLimit(wire) || (confirm && this.pending.size >= MAX_PENDING)) return 'unconfirmed'
+    if (!room || !targets.length) return 'local'
+    if (!confirm) {
+      this.sendToPeers(room, wire, targets)
+      return 'unconfirmed'
+    }
+
+    const retry = (attempt: number) => {
+      const pending = this.pending.get(packetId)
+      if (!pending) return
+      if (attempt === 3 || this.active?.room !== room || !pending.targets.size) {
+        this.finish(packetId, 'unconfirmed')
+        return
+      }
+      this.sendToPeers(room, wire, [...pending.targets])
+      pending.timer = setTimeout(() => retry(attempt + 1), 1000 * 2 ** attempt)
+    }
+    this.pending.set(packetId, {
+      targets: new Set(targets),
+      messageId: message.id,
+      timer: setTimeout(() => retry(1), 900)
+    })
+    this.sendToPeers(room, wire, targets)
+    return 'sending'
+  }
+
+  private sendToPeers(room: Room, wire: string, targets: string[]) {
+    for (const target of targets) {
+      try {
+        room.send(wire, target)
+      } catch {
+        // Other peers can still accept this packet. Text delivery waits for their acknowledgement.
+      }
+    }
+  }
+
+  private connect = () => {
+    if (this.active || !this.requested) return
+    try {
+      this.active = this.peer.openRoom(this.currentRoomId())
+    } catch {
+      this.events.emit('error', new Error('Could not join chat room'))
+      return
+    }
+    const { room } = this.active
+    room.on('message', (raw, sender) => {
+      if (this.active?.room === room) this.receive(room, raw, sender)
+    })
+    room.on('join', (id) => {
+      if (this.active?.room !== room) return
+      this.readyPeers.add(id)
+      this.events.emit('join', id)
+    })
+    room.on('leave', (id) => {
+      if (this.active?.room !== room) return
+      this.removePeer(id)
+    })
+    this.events.emit('ready', room.id)
+  }
+
+  private receive(room: Room, raw: string, sender: string) {
+    if (
+      !this.readyPeers.has(sender) ||
+      typeof raw !== 'string' ||
+      !this.allow(sender, raw.length) ||
+      !withinWireLimit(raw)
+    )
+      return
+    try {
+      const envelope = JSON.parse(raw)
+      if (!envelope || typeof envelope !== 'object') return
+      if (typeof envelope.ack === 'string') {
+        if (this.pending.get(envelope.ack)?.targets.has(sender)) this.finish(envelope.ack, 'acknowledged')
+        return
+      }
+      if (typeof envelope.packetId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(envelope.packetId)) return
+      const message = this.parse(envelope.message)
+      if (!message || Date.now() - message.sendTime > 15 * 60_000 || !this.acceptIdentity(message, sender)) return
+
+      const key = `${sender}:${envelope.packetId}`
+      if (!this.accepted.has(key)) {
+        this.accepted.add(key)
+        if (this.accepted.size > MAX_RECENT_PACKETS) this.accepted.delete(this.accepted.values().next().value!)
+        this.events.emit('message', message)
+      }
+      if (message.type === 'Text' || message.type === 'GlobalText') {
+        this.sendToPeers(room, JSON.stringify({ ack: envelope.packetId }), [sender])
+      }
+    } catch {
+      // Invalid or oversized network data is discarded without mutating UI connection status.
+    }
+  }
+
+  private acceptIdentity(message: T, sender: string) {
+    if (message.peerId && message.peerId !== sender) return false
+    const identity = this.identities.get(sender)
+    if (identity === undefined) {
+      if (message.type !== 'SyncUser') return false
+      this.identities.set(sender, message.userId)
+    } else if (identity !== message.userId) return false
+    message.userAvatar = safePeerAvatar(message.userAvatar)
+    return true
+  }
+
+  private allow(sender: string, size: number) {
+    const now = Date.now()
+    let bucket = this.rate.get(sender)
+    if (!bucket || now - bucket.since > 10_000) {
+      bucket = { since: now, packets: 0, bytes: 0 }
+      this.rate.set(sender, bucket)
+    }
+    bucket.packets += 1
+    bucket.bytes += size
+    return bucket.packets <= MAX_PEER_PACKETS && bucket.bytes <= 4 * 1024 * 1024
+  }
+
+  private finish(packetId: string, result: Delivery) {
+    const pending = this.pending.get(packetId)
+    if (!pending) return
+    clearTimeout(pending.timer)
+    this.pending.delete(packetId)
+    this.events.emit('delivery', { id: pending.messageId, state: result })
+  }
+
+  private removePeer(id: string) {
+    this.readyPeers.delete(id)
+    this.identities.delete(id)
+    this.rate.delete(id)
+    for (const [packetId, pending] of this.pending) {
+      if (pending.targets.delete(id) && pending.targets.size === 0) this.finish(packetId, 'unconfirmed')
+    }
+    this.events.emit('leave', id)
+  }
+
+  private onDisconnect = () => this.closeRoom()
+  private onPeerError = (error: Error) => this.events.emit('error', error)
+
+  private closeRoom() {
+    const previous = this.active
+    this.active = undefined
+    previous?.close()
+    for (const peerId of this.readyPeers) this.removePeer(peerId)
+    this.accepted.clear()
+  }
+}

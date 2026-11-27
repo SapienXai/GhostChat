@@ -1,13 +1,6 @@
 import { Remesh } from 'remesh'
 import { EMPTY, fromEventPattern, interval, map, merge, mergeMap, of, startWith } from 'rxjs'
-import {
-  type AtUser,
-  type MessageFromInfo,
-  type MessageReply,
-  type MessageUser,
-  type NormalMessage,
-  MessageType
-} from './MessageList'
+import { type NormalMessage, MessageType } from './MessageList'
 import { VirtualRoomExtern } from '@/domain/externs/VirtualRoom'
 import { IndexDBStorageExtern } from '@/domain/externs/Storage'
 import UserInfoDomain from '@/domain/UserInfo'
@@ -15,202 +8,32 @@ import { getTextByteSize, upsert } from '@/utils'
 import { nanoid } from 'nanoid'
 import StatusModule from '@/domain/modules/Status'
 import StorageEffect from '@/domain/modules/StorageEffect'
-import * as v from 'valibot'
-import type { SiteInfo } from '@/utils/getSiteInfo'
-import getSiteInfo from '@/utils/getSiteInfo'
+import {
+  SendType,
+  type RoomMessage,
+  type RoomUser,
+  type FromInfo,
+  type SyncUserMessage,
+  type SyncStatsMessage,
+  type GlobalTextMessage,
+  type SyncGlobalHistoryMessage,
+  type GlobalTextInput,
+  type SiteStatPayload,
+  type SitePeerSnapshot
+} from './protocol/virtual'
+import { getSiteStats, pruneSnapshots } from './protocol/siteStats'
+import { sharedSiteInfo } from '@/utils/sharedSiteInfo'
+import type { Delivery, DeliveryUpdate } from './impls/RoomTransport'
 import ChatRoomDomain from '@/domain/ChatRoom'
+import { getCurrentDomainRoomId } from '@/utils/roomRouting'
 import { GLOBAL_MESSAGE_LIST_STORAGE_KEY, WEB_RTC_MAX_MESSAGE_SIZE } from '@/constants/config'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const MESSAGE_ID_TTL_MS = 2 * DAY_MS
-const SITE_SNAPSHOT_TTL_MS = 90 * 60 * 1000
 const STATS_BROADCAST_INTERVAL_MS = 30 * 1000
 const GLOBAL_MESSAGE_HISTORY_LIMIT = 500
 
-export enum SendType {
-  SyncUser = 'SyncUser',
-  SyncStats = 'SyncStats',
-  GlobalText = 'GlobalText',
-  SyncGlobalHistory = 'SyncGlobalHistory'
-}
-
-export interface FromInfo extends SiteInfo {
-  peerId: string
-}
-
-export interface SyncUserMessage extends MessageUser {
-  type: SendType.SyncUser
-  id: string
-  peerId: string
-  joinTime: number
-  sendTime: number
-  fromInfo: FromInfo
-}
-
-export interface SiteStatPayload {
-  origin: string
-  hostname: string
-  title: string
-  icon: string
-  description: string
-  messages24h: number
-  activeUsers: number
-  lastActivityAt: number
-}
-
-export interface SyncStatsMessage extends MessageUser {
-  type: SendType.SyncStats
-  id: string
-  peerId: string
-  sendTime: number
-  stats: SiteStatPayload
-}
-
-export interface GlobalTextMessage extends MessageUser {
-  type: SendType.GlobalText
-  id: string
-  peerId: string
-  sendTime: number
-  body: string
-  atUsers: AtUser[]
-  reply?: MessageReply
-  fromInfo: MessageFromInfo
-  originRoomId?: string
-}
-
-export interface GlobalTextInput {
-  id: string
-  sendTime: number
-  body: string
-  atUsers: AtUser[]
-  reply?: MessageReply
-  fromInfo?: MessageFromInfo
-}
-
-export interface SyncGlobalHistoryMessage extends MessageUser {
-  type: SendType.SyncGlobalHistory
-  id: string
-  peerId: string
-  sendTime: number
-  messages: GlobalTextMessage[]
-}
-
-export interface SitePeerSnapshot extends SiteStatPayload {
-  peerId: string
-  sendTime: number
-}
-
-export interface SiteStats extends SiteStatPayload {
-  reporters: number
-  updatedAt: number
-}
-
-export type RoomMessage = SyncUserMessage | SyncStatsMessage | GlobalTextMessage | SyncGlobalHistoryMessage
-
-export type RoomUser = MessageUser & { peerIds: string[]; fromInfos: FromInfo[]; joinTime: number }
-
-const MessageUserSchema = {
-  userId: v.string(),
-  username: v.optional(v.string(), 'Unknown'),
-  userAvatar: v.optional(v.string(), '')
-}
-
-const FromInfoSchema = {
-  peerId: v.string(),
-  host: v.string(),
-  hostname: v.string(),
-  href: v.string(),
-  origin: v.string(),
-  title: v.string(),
-  icon: v.string(),
-  description: v.string()
-}
-
-const SiteStatPayloadSchema = {
-  origin: v.string(),
-  hostname: v.string(),
-  title: v.string(),
-  icon: v.string(),
-  description: v.string(),
-  messages24h: v.number(),
-  activeUsers: v.number(),
-  lastActivityAt: v.number()
-}
-
-const AtUserSchema = {
-  positions: v.array(v.tuple([v.number(), v.number()])),
-  ...MessageUserSchema
-}
-
-const MessageFromInfoSchema = {
-  href: v.string(),
-  hostname: v.string(),
-  origin: v.string(),
-  title: v.string()
-}
-
-const MessageReplySchema = {
-  id: v.string(),
-  body: v.string(),
-  ...MessageUserSchema
-}
-
-const RoomMessageSchema = v.union([
-  v.object({
-    type: v.literal(SendType.SyncUser),
-    id: v.string(),
-    peerId: v.string(),
-    joinTime: v.number(),
-    sendTime: v.number(),
-    fromInfo: v.object(FromInfoSchema),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.SyncStats),
-    id: v.string(),
-    peerId: v.string(),
-    sendTime: v.number(),
-    stats: v.object(SiteStatPayloadSchema),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.GlobalText),
-    id: v.string(),
-    peerId: v.string(),
-    sendTime: v.number(),
-    body: v.string(),
-    atUsers: v.optional(v.array(v.object(AtUserSchema)), []),
-    reply: v.optional(v.object(MessageReplySchema)),
-    fromInfo: v.object(MessageFromInfoSchema),
-    originRoomId: v.optional(v.string()),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.SyncGlobalHistory),
-    id: v.string(),
-    peerId: v.string(),
-    sendTime: v.number(),
-    messages: v.array(
-      v.object({
-        type: v.literal(SendType.GlobalText),
-        id: v.string(),
-        peerId: v.string(),
-        sendTime: v.number(),
-        body: v.string(),
-        atUsers: v.optional(v.array(v.object(AtUserSchema)), []),
-        reply: v.optional(v.object(MessageReplySchema)),
-        fromInfo: v.object(MessageFromInfoSchema),
-        originRoomId: v.optional(v.string()),
-        ...MessageUserSchema
-      })
-    ),
-    ...MessageUserSchema
-  })
-])
-
-// Check if the message conforms to the format
-const checkMessageFormat = (message: v.InferInput<typeof RoomMessageSchema>) =>
-  v.safeParse(RoomMessageSchema, message).success
+export * from './protocol/virtual'
 
 const toGlobalTextMessage = (message: NormalMessage): GlobalTextMessage => ({
   type: SendType.GlobalText,
@@ -223,18 +46,21 @@ const toGlobalTextMessage = (message: NormalMessage): GlobalTextMessage => ({
   body: message.body,
   atUsers: Array.isArray(message.atUsers) ? message.atUsers : [],
   reply: message.reply,
-  fromInfo: message.fromInfo ?? {
-    href: '',
-    hostname: '',
-    origin: '',
-    title: ''
-  }
+  fromInfo: message.fromInfo
+    ? sharedSiteInfo(message.fromInfo.origin)
+    : {
+        href: '',
+        hostname: '',
+        origin: '',
+        title: ''
+      }
 })
 
 const normalizeGlobalMessage = (message: NormalMessage): NormalMessage => ({
   id: message.id,
   type: MessageType.Normal,
   roomScope: 'global',
+  delivery: message.delivery,
   peerId: typeof message.peerId === 'string' ? message.peerId : undefined,
   userId: message.userId,
   username: typeof message.username === 'string' && message.username.length > 0 ? message.username : 'Unknown',
@@ -260,52 +86,6 @@ const pruneMessageTimes = (timestamps: number[], now: number) => timestamps.filt
 
 const pruneSeenMessageIds = (messageIds: Record<string, number>, now: number) =>
   Object.fromEntries(Object.entries(messageIds).filter(([, timestamp]) => timestamp >= now - MESSAGE_ID_TTL_MS))
-
-const pruneSnapshots = (
-  siteSnapshots: Record<string, Record<string, SitePeerSnapshot>>,
-  now: number
-): Record<string, Record<string, SitePeerSnapshot>> =>
-  Object.fromEntries(
-    Object.entries(siteSnapshots)
-      .map(([origin, snapshotsByPeer]) => {
-        const validSnapshotsByPeer: Record<string, SitePeerSnapshot> = Object.fromEntries(
-          Object.entries(snapshotsByPeer).filter(([, snapshot]) => snapshot.sendTime >= now - SITE_SNAPSHOT_TTL_MS)
-        )
-        return [origin, validSnapshotsByPeer]
-      })
-      .filter(([, snapshotsByPeer]) => Object.keys(snapshotsByPeer).length)
-  ) as Record<string, Record<string, SitePeerSnapshot>>
-
-const getSiteStats = (siteSnapshots: Record<string, Record<string, SitePeerSnapshot>>, now: number): SiteStats[] => {
-  const validSnapshots = pruneSnapshots(siteSnapshots, now)
-
-  const statsList: SiteStats[] = []
-  Object.values(validSnapshots).forEach((snapshotsByPeer) => {
-    const snapshots = Object.values(snapshotsByPeer)
-    if (!snapshots.length) {
-      return
-    }
-
-    const latestSnapshot = snapshots.reduce((latest, snapshot) =>
-      snapshot.sendTime > latest.sendTime ? snapshot : latest
-    )
-
-    statsList.push({
-      origin: latestSnapshot.origin,
-      hostname: latestSnapshot.hostname,
-      title: latestSnapshot.title,
-      icon: latestSnapshot.icon,
-      description: latestSnapshot.description,
-      messages24h: Math.max(...snapshots.map((snapshot) => snapshot.messages24h)),
-      activeUsers: Math.max(...snapshots.map((snapshot) => snapshot.activeUsers)),
-      lastActivityAt: Math.max(...snapshots.map((snapshot) => snapshot.lastActivityAt)),
-      reporters: snapshots.length,
-      updatedAt: latestSnapshot.sendTime
-    })
-  })
-
-  return statsList.toSorted((a, b) => b.updatedAt - a.updatedAt)
-}
 
 const VirtualRoomDomain = Remesh.domain({
   name: 'VirtualRoomDomain',
@@ -354,7 +134,7 @@ const VirtualRoomDomain = Remesh.domain({
 
     const LastLocalActivityAtState = domain.state<number>({
       name: 'Room.LastLocalActivityAtState',
-      default: Date.now()
+      default: 0
     })
 
     const SeenMessageIdsState = domain.state<Record<string, number>>({
@@ -401,7 +181,7 @@ const VirtualRoomDomain = Remesh.domain({
           userAvatar: userInfo?.avatar ?? '',
           joinTime: Date.now(),
           peerIds: [virtualRoomExtern.peerId],
-          fromInfos: [{ ...getSiteInfo(), peerId: virtualRoomExtern.peerId }]
+          fromInfos: [{ ...sharedSiteInfo(document.location.origin), peerId: virtualRoomExtern.peerId }]
         }
       }
     })
@@ -420,7 +200,7 @@ const VirtualRoomDomain = Remesh.domain({
             type: 'create',
             user: {
               peerId: virtualRoomExtern.peerId,
-              fromInfo: { ...getSiteInfo(), peerId: virtualRoomExtern.peerId },
+              fromInfo: { ...sharedSiteInfo(document.location.origin), peerId: virtualRoomExtern.peerId },
               joinTime: Date.now(),
               userId,
               username,
@@ -428,9 +208,7 @@ const VirtualRoomDomain = Remesh.domain({
             }
           }),
 
-          JoinStatusModule.command.SetFinishedCommand(),
-          JoinRoomEvent(virtualRoomExtern.roomId),
-          SelfJoinRoomEvent(virtualRoomExtern.roomId)
+          JoinRoomEvent(virtualRoomExtern.roomId)
         ]
       }
     })
@@ -452,7 +230,7 @@ const VirtualRoomDomain = Remesh.domain({
             type: 'delete',
             user: {
               peerId: virtualRoomExtern.peerId,
-              fromInfo: { ...getSiteInfo(), peerId: virtualRoomExtern.peerId },
+              fromInfo: { ...sharedSiteInfo(document.location.origin), peerId: virtualRoomExtern.peerId },
               joinTime: Date.now(),
               userId,
               username,
@@ -530,7 +308,9 @@ const VirtualRoomDomain = Remesh.domain({
           [payload.id]: normalizedTime
         }
 
-        const nextMessageTimes = pruneMessageTimes([...get(LocalMessageTimesState()), normalizedTime], now)
+        const nextMessageTimes = pruneMessageTimes([...get(LocalMessageTimesState()), normalizedTime], now).slice(
+          -10_000
+        )
 
         return [
           SeenMessageIdsState().new(nextSeenMessageIds),
@@ -545,6 +325,11 @@ const VirtualRoomDomain = Remesh.domain({
       impl: ({ get }, message: SyncStatsMessage) => {
         const now = Date.now()
         const currentSnapshots = pruneSnapshots(get(SiteSnapshotsState()), now)
+        for (const [origin, peerSnapshots] of Object.entries(currentSnapshots)) {
+          const previous = peerSnapshots[message.peerId]
+          if (previous?.sendTime > message.sendTime) return null
+          if (origin !== message.stats.origin) delete peerSnapshots[message.peerId]
+        }
         const currentOriginSnapshots = currentSnapshots[message.stats.origin] ?? {}
 
         const nextSnapshot: SitePeerSnapshot = {
@@ -567,7 +352,7 @@ const VirtualRoomDomain = Remesh.domain({
 
     const SendSyncUserMessageCommand = domain.command({
       name: 'Room.SendSyncUserMessageCommand',
-      impl: ({ get }, peerId: string) => {
+      impl: ({ get }, peerId?: string) => {
         const self = get(SelfUserQuery())
 
         const syncUserMessage: SyncUserMessage = {
@@ -575,7 +360,12 @@ const VirtualRoomDomain = Remesh.domain({
           id: nanoid(),
           peerId: virtualRoomExtern.peerId,
           sendTime: Date.now(),
-          fromInfo: { ...getSiteInfo(), peerId: virtualRoomExtern.peerId },
+          fromInfo: {
+            ...sharedSiteInfo(
+              get(userInfoDomain.query.UserInfoQuery())?.shareDomainActivity ? document.location.origin : undefined
+            ),
+            peerId: virtualRoomExtern.peerId
+          },
           type: SendType.SyncUser
         }
 
@@ -593,7 +383,7 @@ const VirtualRoomDomain = Remesh.domain({
 
         const self = get(SelfUserQuery())
         const now = Date.now()
-        const siteInfo = getSiteInfo()
+        const siteInfo = sharedSiteInfo(document.location.origin)
         const prunedMessageTimes = pruneMessageTimes(get(LocalMessageTimesState()), now)
 
         const statsPayload: SiteStatPayload = {
@@ -603,8 +393,11 @@ const VirtualRoomDomain = Remesh.domain({
           icon: siteInfo.icon,
           description: siteInfo.description,
           messages24h: prunedMessageTimes.length,
-          activeUsers: get(chatRoomDomain.query.UserListQuery()).length,
-          lastActivityAt: Math.max(get(LastLocalActivityAtState()), now)
+          activeUsers:
+            get(chatRoomDomain.query.ActiveLocalRoomIdQuery()) === getCurrentDomainRoomId()
+              ? get(chatRoomDomain.query.UserListQuery()).length
+              : 0,
+          lastActivityAt: get(LastLocalActivityAtState())
         }
 
         const syncStatsMessage: SyncStatsMessage = {
@@ -616,7 +409,8 @@ const VirtualRoomDomain = Remesh.domain({
           stats: statsPayload
         }
 
-        virtualRoomExtern.sendMessage(syncStatsMessage, peerId)
+        if (get(userInfoDomain.query.UserInfoQuery())?.shareDomainActivity)
+          virtualRoomExtern.sendMessage(syncStatsMessage, peerId)
 
         return [
           LocalMessageTimesState().new(prunedMessageTimes),
@@ -628,7 +422,9 @@ const VirtualRoomDomain = Remesh.domain({
 
     const UpsertGlobalTextMessageCommand = domain.command({
       name: 'Room.UpsertGlobalTextMessageCommand',
-      impl: ({ get }, message: GlobalTextMessage) => {
+      impl: ({ get }, { message, delivery }: { message: GlobalTextMessage; delivery?: Delivery }) => {
+        const messageList = get(GlobalTextMessageListState())
+        if (messageList.some((item) => item.id === message.id)) return null
         const globalMessage: NormalMessage = normalizeGlobalMessage({
           id: message.id,
           type: MessageType.Normal,
@@ -646,8 +442,7 @@ const VirtualRoomDomain = Remesh.domain({
           reply: message.reply,
           fromInfo: message.fromInfo
         })
-        const messageList = get(GlobalTextMessageListState())
-        const nextMessageList = upsert(messageList, globalMessage, 'id')
+        const nextMessageList = [...messageList, { ...globalMessage, delivery }]
           .toSorted((a, b) => a.sendTime - b.sendTime)
           .slice(-GLOBAL_MESSAGE_HISTORY_LIMIT)
         return [GlobalTextMessageListState().new(nextMessageList), SyncGlobalTextMessageListToStorageEvent()]
@@ -672,21 +467,24 @@ const VirtualRoomDomain = Remesh.domain({
       }
     })
 
+    const MergeStoredGlobalMessagesCommand = domain.command({
+      name: 'Room.MergeStoredGlobalMessagesCommand',
+      impl: ({ get }, items: NormalMessage[]) => {
+        const current = get(GlobalTextMessageListState())
+        const seen = new Set(current.map((item) => item.id))
+        const missing = items.filter((item) => item.type === MessageType.Normal && !seen.has(item.id))
+        return missing.length ? SyncGlobalTextMessageListToStateCommand([...current, ...missing]) : null
+      }
+    })
+
     const SendGlobalTextMessageCommand = domain.command({
       name: 'Room.SendGlobalTextMessageCommand',
       impl: ({ get }, message: GlobalTextInput) => {
-        if (get(JoinStatusModule.query.IsInitialQuery())) {
-          return null
-        }
-
         const self = get(SelfUserQuery())
-        const siteInfo = getSiteInfo()
-        const fromInfo: MessageFromInfo = message.fromInfo ?? {
-          href: siteInfo.href,
-          hostname: siteInfo.hostname,
-          origin: siteInfo.origin,
-          title: siteInfo.title
-        }
+        const profile = get(userInfoDomain.query.UserInfoQuery())
+        const fromInfo = sharedSiteInfo(
+          profile?.shareDomainActivity ? (message.fromInfo?.origin ?? document.location.origin) : undefined
+        )
 
         const globalTextMessage: GlobalTextMessage = {
           ...self,
@@ -700,8 +498,11 @@ const VirtualRoomDomain = Remesh.domain({
           fromInfo
         }
 
-        virtualRoomExtern.sendMessage(globalTextMessage)
-        return [SendGlobalTextMessageEvent(globalTextMessage), UpsertGlobalTextMessageCommand(globalTextMessage)]
+        const delivery = virtualRoomExtern.sendMessage(globalTextMessage, undefined, true)
+        return [
+          SendGlobalTextMessageEvent(globalTextMessage),
+          UpsertGlobalTextMessageCommand({ message: globalTextMessage, delivery })
+        ]
       }
     })
 
@@ -726,7 +527,7 @@ const VirtualRoomDomain = Remesh.domain({
           }
 
           const nextPayloadSize = getTextByteSize(JSON.stringify(nextPayload))
-          if (nextPayloadSize >= WEB_RTC_MAX_MESSAGE_SIZE) {
+          if (nextPayloadSize >= WEB_RTC_MAX_MESSAGE_SIZE - 128) {
             return acc
           }
 
@@ -737,7 +538,7 @@ const VirtualRoomDomain = Remesh.domain({
 
           const lastPayload = acc[acc.length - 1]
           const mergedSize = getTextByteSize(JSON.stringify(lastPayload)) + nextPayloadSize
-          if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE) {
+          if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE - 128 && lastPayload.messages.length < 64) {
             lastPayload.messages.push(current)
           } else {
             acc.push(nextPayload)
@@ -806,9 +607,35 @@ const VirtualRoomDomain = Remesh.domain({
     })
 
     domain.effect({
+      name: 'Room.OnReadyEffect',
+      impl: () =>
+        fromEventPattern<string>(virtualRoomExtern.onReady, (_, unsubscribe: () => void) => unsubscribe()).pipe(
+          map((roomId) => [JoinStatusModule.command.SetFinishedCommand(), SelfJoinRoomEvent(roomId)])
+        )
+    })
+    const UpdateGlobalDeliveryCommand = domain.command({
+      name: 'Room.UpdateGlobalDeliveryCommand',
+      impl: ({ get }, { id, state }: DeliveryUpdate) => [
+        GlobalTextMessageListState().new(
+          get(GlobalTextMessageListState()).map((item) => (item.id === id ? { ...item, delivery: state } : item))
+        ),
+        SyncGlobalTextMessageListToStorageEvent()
+      ]
+    })
+    domain.effect({
+      name: 'Room.OnDeliveryEffect',
+      impl: () =>
+        fromEventPattern<DeliveryUpdate>(virtualRoomExtern.onDelivery, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(map(UpdateGlobalDeliveryCommand))
+    })
+
+    domain.effect({
       name: 'Room.OnJoinRoomEffect',
       impl: () => {
-        const onJoinRoom$ = fromEventPattern<string>(virtualRoomExtern.onJoinRoom).pipe(
+        const onJoinRoom$ = fromEventPattern<string>(virtualRoomExtern.onJoinRoom, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           mergeMap((peerId) => {
             if (virtualRoomExtern.peerId === peerId) {
               return [OnJoinRoomEvent(peerId)]
@@ -829,13 +656,10 @@ const VirtualRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnMessageEffect',
       impl: () => {
-        const onMessage$ = fromEventPattern<RoomMessage>(virtualRoomExtern.onMessage).pipe(
+        const onMessage$ = fromEventPattern<RoomMessage>(virtualRoomExtern.onMessage, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           mergeMap((message) => {
-            // Filter out messages that do not conform to the format
-            if (!checkMessageFormat(message)) {
-              return EMPTY
-            }
-
             const messageEvent$ = of(OnMessageEvent(message))
 
             const messageCommand$ = (() => {
@@ -847,9 +671,9 @@ const VirtualRoomDomain = Remesh.domain({
                   return of(UpsertSiteSnapshotCommand(message))
 
                 case SendType.GlobalText:
-                  return of(OnGlobalTextMessageEvent(message), UpsertGlobalTextMessageCommand(message))
+                  return of(OnGlobalTextMessageEvent(message), UpsertGlobalTextMessageCommand({ message }))
                 case SendType.SyncGlobalHistory:
-                  return of(...message.messages.map((item) => UpsertGlobalTextMessageCommand(item)))
+                  return of(...message.messages.map((item) => UpsertGlobalTextMessageCommand({ message: item })))
 
                 default:
                   return EMPTY
@@ -865,18 +689,26 @@ const VirtualRoomDomain = Remesh.domain({
 
     domain.effect({
       name: 'Room.OnTextActivityEffect',
-      impl: ({ fromEvent }) => {
+      impl: ({ fromEvent, get }) => {
         const onLocalText$ = fromEvent(chatRoomDomain.event.SendTextMessageEvent).pipe(
           mergeMap((message) =>
             of(
-              RecordLocalTextActivityCommand({ id: message.id, sendTime: message.sendTime }),
-              SendGlobalTextMessageCommand(message)
+              get(chatRoomDomain.query.ActiveLocalRoomIdQuery()) === getCurrentDomainRoomId()
+                ? RecordLocalTextActivityCommand({ id: message.id, sendTime: message.sendTime })
+                : null,
+              get(userInfoDomain.query.UserInfoQuery())?.shareDomainActivity
+                ? SendGlobalTextMessageCommand(message)
+                : null
             )
           )
         )
 
         const onRemoteText$ = fromEvent(chatRoomDomain.event.OnTextMessageEvent).pipe(
-          map((message) => RecordLocalTextActivityCommand({ id: message.id, sendTime: message.sendTime }))
+          map((message) =>
+            get(chatRoomDomain.query.ActiveLocalRoomIdQuery()) === getCurrentDomainRoomId()
+              ? RecordLocalTextActivityCommand({ id: message.id, sendTime: message.sendTime })
+              : null
+          )
         )
 
         return merge(onLocalText$, onRemoteText$)
@@ -905,7 +737,9 @@ const VirtualRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnLeaveRoomEffect',
       impl: ({ get }) => {
-        const onLeaveRoom$ = fromEventPattern<string>(virtualRoomExtern.onLeaveRoom).pipe(
+        const onLeaveRoom$ = fromEventPattern<string>(virtualRoomExtern.onLeaveRoom, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           map((peerId) => {
             if (get(JoinStatusModule.query.IsInitialQuery())) {
               return null
@@ -917,7 +751,7 @@ const VirtualRoomDomain = Remesh.domain({
               return [
                 UpdateUserListCommand({
                   type: 'delete',
-                  user: { ...existUser, peerId, fromInfo: { ...getSiteInfo(), peerId } }
+                  user: { ...existUser, peerId, fromInfo: { ...sharedSiteInfo(document.location.origin), peerId } }
                 }),
                 OnLeaveRoomEvent(peerId)
               ]
@@ -933,14 +767,15 @@ const VirtualRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnErrorEffect',
       impl: () => {
-        const onRoomError$ = fromEventPattern<Error>(virtualRoomExtern.onError).pipe(
-          map((error) => OnErrorEvent(error))
-        )
+        const onRoomError$ = fromEventPattern<Error>(virtualRoomExtern.onError, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(map((error) => [JoinStatusModule.command.SetInitialCommand(), OnErrorEvent(error)]))
         return onRoomError$
       }
     })
 
     storageEffect
+      .watch<NormalMessage[]>((value) => (value?.length ? MergeStoredGlobalMessagesCommand(value) : null))
       .set(SyncGlobalTextMessageListToStorageEvent)
       .get<NormalMessage[]>((value) => SyncGlobalTextMessageListToStateCommand(value ?? []))
 

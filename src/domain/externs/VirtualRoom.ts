@@ -1,16 +1,19 @@
 import { Remesh } from 'remesh'
+import type { Delivery, DeliveryUpdate, Unsubscribe } from '../impls/RoomTransport'
 import type { RoomMessage } from '@/domain/VirtualRoom'
 
 export interface VirtualRoom {
   readonly peerId: string
   readonly roomId: string
-  joinRoom: () => VirtualRoom
-  sendMessage: (message: RoomMessage, id?: string | string[]) => VirtualRoom
-  onMessage: (callback: (message: RoomMessage) => void) => VirtualRoom
-  leaveRoom: () => VirtualRoom
-  onJoinRoom: (callback: (id: string) => void) => VirtualRoom
-  onLeaveRoom: (callback: (id: string) => void) => VirtualRoom
-  onError: (callback: (error: Error) => void) => VirtualRoom
+  joinRoom: () => void
+  sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean) => Delivery
+  onReady: (callback: (roomId: string) => void) => Unsubscribe
+  onDelivery: (callback: (update: DeliveryUpdate) => void) => Unsubscribe
+  onMessage: (callback: (message: RoomMessage) => void) => Unsubscribe
+  leaveRoom: () => void
+  onJoinRoom: (callback: (id: string) => void) => Unsubscribe
+  onLeaveRoom: (callback: (id: string) => void) => Unsubscribe
+  onError: (callback: (error: Error) => void) => Unsubscribe
 }
 
 export const VirtualRoomExtern = Remesh.extern<VirtualRoom>({
@@ -22,6 +25,12 @@ export const VirtualRoomExtern = Remesh.extern<VirtualRoom>({
     },
     sendMessage: () => {
       throw new Error('"sendMessage" not implemented.')
+    },
+    onReady: () => {
+      throw new Error('onReady not implemented.')
+    },
+    onDelivery: () => {
+      throw new Error('onDelivery not implemented.')
     },
     onMessage: () => {
       throw new Error('"onMessage" not implemented.')

@@ -1,10 +1,7 @@
-// import type { Linter } from 'eslint'
 import globals from 'globals'
 import pluginJs from '@eslint/js'
 import tseslint from 'typescript-eslint'
 import reactPlugin from '@eslint-react/eslint-plugin'
-// https://github.com/francoismassart/eslint-plugin-tailwindcss/issues/325
-// import tailwindPlugin from 'eslint-plugin-tailwindcss'
 import prettierPlugin from 'eslint-plugin-prettier/recommended'
 import * as tsParser from '@typescript-eslint/parser'
 
@@ -14,8 +11,8 @@ export default [
     languageOptions: { globals: globals.browser }
   },
   pluginJs.configs.recommended,
+  { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
   ...tseslint.configs.recommended,
-  // ...tailwindPlugin.configs['flat/recommended'],
   prettierPlugin,
   {
     files: ['**/*.{ts,tsx}'],
@@ -42,4 +39,3 @@ export default [
     }
   }
 ]
-// satisfies Linter.Config[]

@@ -1,0 +1,122 @@
+import { createStore, get, update } from 'idb-keyval'
+import type { Message } from '../MessageList'
+import { parseStoredLocalMessage } from '../protocol/chat'
+import { sharedSiteInfo, safePeerAvatar } from '../../utils/sharedSiteInfo'
+import { GLOBAL_MESSAGE_LIST_STORAGE_KEY, MESSAGE_LIST_STORAGE_KEY } from '../../constants/config'
+
+export type HistoryKey = typeof GLOBAL_MESSAGE_LIST_STORAGE_KEY | typeof MESSAGE_LIST_STORAGE_KEY
+export type HistoryRequest =
+  | { key: HistoryKey; action: 'get' }
+  | { key: HistoryKey; action: 'merge' | 'migrate'; entries: unknown }
+
+const HISTORY_SCHEMA_VERSION = 1
+const HISTORY_BYTE_BUDGET = 16 * 1024 * 1024
+const LOCAL_HISTORY_LIMIT = 5000
+const GLOBAL_HISTORY_LIMIT = 500
+const encoder = new TextEncoder()
+type HistoryRecord = { version: number; entries: Message[]; migrated: boolean }
+
+export function historyRevisionKey(origin: string, key: HistoryKey) {
+  return `GHOST_CHAT:history-revision:${origin}:${key}`
+}
+
+export function isHistoryKey(key: unknown): key is HistoryKey {
+  return key === MESSAGE_LIST_STORAGE_KEY || key === GLOBAL_MESSAGE_LIST_STORAGE_KEY
+}
+
+export function historyLimit(key: HistoryKey) {
+  return key === GLOBAL_MESSAGE_LIST_STORAGE_KEY ? GLOBAL_HISTORY_LIMIT : LOCAL_HISTORY_LIMIT
+}
+
+function normalizeHistory(entries: unknown, limit: number): Message[] {
+  if (typeof entries === 'string' && entries.length <= HISTORY_BYTE_BUDGET) {
+    try {
+      entries = JSON.parse(entries)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(entries)) return []
+  const normalized: Message[] = []
+  for (const entry of entries.slice(-limit)) {
+    const fromInfo = entry?.fromInfo
+    const candidate =
+      fromInfo && typeof fromInfo === 'object'
+        ? { ...entry, fromInfo: sharedSiteInfo(typeof fromInfo.origin === 'string' ? fromInfo.origin : undefined) }
+        : entry
+    const parsed = parseStoredLocalMessage(candidate)
+    if (!parsed.success) continue
+    const item = parsed.output
+    if (item.type === 'normal' && item.delivery === 'sending') item.delivery = 'unconfirmed'
+    item.userAvatar = safePeerAvatar(item.userAvatar)
+    if ('fromInfo' in item && item.fromInfo) item.fromInfo = sharedSiteInfo(item.fromInfo.origin)
+    normalized.push(item)
+  }
+  return normalized
+}
+
+export function legacyEntries(entries: unknown, key: HistoryKey) {
+  return normalizeHistory(entries, historyLimit(key))
+}
+
+export function mergeHistory(previous: Message[], entries: Message[], limit: number, migrate: boolean) {
+  const merged = new Map(previous.map((item) => [item.id, item]))
+  for (const item of entries) {
+    const existing = merged.get(item.id)
+    if (!existing) merged.set(item.id, item)
+    else if (
+      !migrate &&
+      existing.type === 'normal' &&
+      item.type === 'normal' &&
+      existing.userId === item.userId &&
+      existing.localRoomId === item.localRoomId
+    ) {
+      merged.set(item.id, {
+        ...existing,
+        likeUsers: item.likeUsers,
+        hateUsers: item.hateUsers,
+        delivery: item.delivery ?? existing.delivery
+      })
+    }
+  }
+
+  const sorted = [...merged.values()].sort((a, b) => b.sendTime - a.sendTime || a.id.localeCompare(b.id))
+  const retained: Message[] = []
+  let bytes = 0
+  for (const item of sorted) {
+    bytes += encoder.encode(JSON.stringify(item)).length
+    if (bytes > HISTORY_BYTE_BUDGET || retained.length === limit) break
+    retained.push(item)
+  }
+  return retained.reverse()
+}
+
+export function createHistoryStore() {
+  const store = createStore('ghostchat', 'history-v1')
+  return async (origin: string, request: HistoryRequest): Promise<HistoryRecord | undefined> => {
+    if (!isHistoryKey(request.key)) throw new Error('Invalid history key')
+    const key = `${origin}:${request.key}`
+    if (request.action === 'get') return await get<HistoryRecord>(key, store)
+    const limit = historyLimit(request.key)
+    const entries = normalizeHistory(request.entries, limit)
+    let result: HistoryRecord | undefined
+    await update<HistoryRecord>(
+      key,
+      (current) => {
+        if (current && current.version !== HISTORY_SCHEMA_VERSION) throw new Error('Unsupported history schema')
+        if (current?.migrated && request.action === 'migrate') {
+          result = current
+        } else {
+          result = {
+            version: HISTORY_SCHEMA_VERSION,
+            entries: mergeHistory(current?.entries ?? [], entries, limit, request.action === 'migrate'),
+            migrated: current?.migrated === true || request.action === 'migrate'
+          }
+        }
+        return result
+      },
+      store
+    )
+    return result
+  }
+}

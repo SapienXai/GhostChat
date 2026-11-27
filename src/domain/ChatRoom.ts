@@ -1,7 +1,6 @@
 import { Remesh } from 'remesh'
 import { map, merge, of, EMPTY, mergeMap, fromEventPattern, interval, startWith } from 'rxjs'
 import type { AtUser, MessageFromInfo, MessageReply, NormalMessage } from './MessageList'
-import { type MessageUser } from './MessageList'
 import { ChatRoomExtern } from '@/domain/externs/ChatRoom'
 import type { RoomScope } from '@/domain/externs/ChatRoom'
 import MessageListDomain, { MessageType } from '@/domain/MessageList'
@@ -10,187 +9,27 @@ import { desert, getTextByteSize, upsert } from '@/utils'
 import { nanoid } from 'nanoid'
 import StatusModule from '@/domain/modules/Status'
 import { SYNC_HISTORY_MAX_DAYS, WEB_RTC_MAX_MESSAGE_SIZE } from '@/constants/config'
-import * as v from 'valibot'
-import getSiteInfo from '@/utils/getSiteInfo'
+import {
+  SendType,
+  type RoomMessage,
+  type TextMessage,
+  type LikeMessage,
+  type HateMessage,
+  type TypingMessage,
+  type AwayMessage,
+  type SyncHistoryMessage,
+  type SyncUserMessage,
+  type RoomUser,
+  type ChatConnectionState
+} from './protocol/chat'
+import { sharedRoomInfo } from '@/utils/sharedSiteInfo'
+import type { DeliveryUpdate } from './impls/RoomTransport'
 import { getCurrentDomainRoomId, parseRoomId, toTransportRoomId } from '@/utils/roomRouting'
 
 export { MessageType }
 
-export enum SendType {
-  Like = 'Like',
-  Hate = 'Hate',
-  Text = 'Text',
-  SyncUser = 'SyncUser',
-  SyncHistory = 'SyncHistory',
-  Typing = 'Typing',
-  Away = 'Away'
-}
-
-export interface SyncUserMessage extends MessageUser {
-  type: SendType.SyncUser
-  id: string
-  peerId: string
-  joinTime: number
-  sendTime: number
-  lastMessageTime: number
-}
-
-export interface SyncHistoryMessage extends MessageUser {
-  type: SendType.SyncHistory
-  sendTime: number
-  id: string
-  messages: NormalMessage[]
-}
-
-export interface LikeMessage extends MessageUser {
-  type: SendType.Like
-  sendTime: number
-  id: string
-}
-
-export interface HateMessage extends MessageUser {
-  type: SendType.Hate
-  sendTime: number
-  id: string
-}
-
-export interface TextMessage extends MessageUser {
-  type: SendType.Text
-  id: string
-  peerId?: string
-  body: string
-  sendTime: number
-  atUsers: AtUser[]
-  reply?: MessageReply
-  fromInfo?: MessageFromInfo
-}
-
-export interface TypingMessage extends MessageUser {
-  type: SendType.Typing
-  id: string
-  sendTime: number
-  isTyping: boolean
-}
-
-export interface AwayMessage extends MessageUser {
-  type: SendType.Away
-  id: string
-  sendTime: number
-  isAway: boolean
-}
-
-export type RoomMessage =
-  | SyncUserMessage
-  | SyncHistoryMessage
-  | LikeMessage
-  | HateMessage
-  | TextMessage
-  | TypingMessage
-  | AwayMessage
-
-export type RoomUser = MessageUser & { peerIds: string[]; joinTime: number }
-export type ChatConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error'
+export * from './protocol/chat'
 const SYNC_USER_BROADCAST_INTERVAL_MS = 20_000
-
-const MessageUserSchema = {
-  userId: v.string(),
-  username: v.optional(v.string(), 'Unknown'),
-  userAvatar: v.optional(v.string(), '')
-}
-
-const AtUserSchema = {
-  positions: v.array(v.tuple([v.number(), v.number()])),
-  ...MessageUserSchema
-}
-
-const MessageFromInfoSchema = {
-  href: v.string(),
-  hostname: v.string(),
-  origin: v.string(),
-  title: v.string()
-}
-
-const MessageReplySchema = {
-  id: v.string(),
-  body: v.string(),
-  ...MessageUserSchema
-}
-
-const NormalMessageSchema = {
-  id: v.string(),
-  peerId: v.optional(v.string()),
-  type: v.literal(MessageType.Normal),
-  localRoomId: v.optional(v.string()),
-  body: v.string(),
-  sendTime: v.number(),
-  receiveTime: v.number(),
-  likeUsers: v.optional(v.array(v.object(MessageUserSchema)), []),
-  hateUsers: v.optional(v.array(v.object(MessageUserSchema)), []),
-  atUsers: v.optional(v.array(v.object(AtUserSchema)), []),
-  reply: v.optional(v.object(MessageReplySchema)),
-  fromInfo: v.optional(v.object(MessageFromInfoSchema)),
-  ...MessageUserSchema
-}
-
-const RoomMessageSchema = v.union([
-  v.object({
-    type: v.literal(SendType.Text),
-    id: v.string(),
-    peerId: v.optional(v.string()),
-    body: v.string(),
-    sendTime: v.number(),
-    atUsers: v.optional(v.array(v.object(AtUserSchema)), []),
-    reply: v.optional(v.object(MessageReplySchema)),
-    fromInfo: v.optional(v.object(MessageFromInfoSchema)),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.Like),
-    id: v.string(),
-    sendTime: v.number(),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.Hate),
-    id: v.string(),
-    sendTime: v.number(),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.SyncUser),
-    id: v.string(),
-    peerId: v.string(),
-    joinTime: v.number(),
-    sendTime: v.number(),
-    lastMessageTime: v.number(),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.SyncHistory),
-    id: v.string(),
-    sendTime: v.number(),
-    messages: v.array(v.object(NormalMessageSchema)),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.Typing),
-    id: v.string(),
-    sendTime: v.number(),
-    isTyping: v.boolean(),
-    ...MessageUserSchema
-  }),
-  v.object({
-    type: v.literal(SendType.Away),
-    id: v.string(),
-    sendTime: v.number(),
-    isAway: v.boolean(),
-    ...MessageUserSchema
-  })
-])
-
-// Check if the message conforms to the format
-const checkMessageFormat = (message: v.InferInput<typeof RoomMessageSchema>) =>
-  v.safeParse(RoomMessageSchema, message).success
 
 const PROMPT_DEDUP_WINDOW_MS = 45_000
 const PRESENCE_PROMPT_COOLDOWN_MS = 30_000
@@ -523,7 +362,9 @@ const ChatRoomDomain = Remesh.domain({
           ReplyTargetState().new(null),
           shouldReconnect ? SetConnectionStateCommand('connecting') : null,
           shouldReconnect ? JoinStatusModule.command.SetInitialCommand() : null,
-          shouldReconnect ? UserListState().new([]) : null,
+          shouldReconnect
+            ? UserListState().new(get(UserListQuery()).filter((user) => user.peerIds.includes(chatRoomExtern.peerId)))
+            : null,
           shouldReconnect ? TypingUsersState().new(new Set()) : null,
           shouldReconnect ? AwayUsersState().new(new Set()) : null
         ]
@@ -557,13 +398,7 @@ const ChatRoomDomain = Remesh.domain({
       impl: ({ get }, message: string | { body: string; atUsers: AtUser[]; reply?: MessageReply }) => {
         const self = get(SelfUserQuery())
         const localRoomId = get(ActiveLocalRoomIdQuery())
-        const siteInfo = getSiteInfo()
-        const fromInfo: MessageFromInfo = {
-          href: siteInfo.href,
-          hostname: siteInfo.hostname,
-          origin: siteInfo.origin,
-          title: siteInfo.title
-        }
+        const fromInfo: MessageFromInfo = sharedRoomInfo(localRoomId)
 
         const textMessage: TextMessage = {
           ...self,
@@ -577,8 +412,10 @@ const ChatRoomDomain = Remesh.domain({
           fromInfo
         }
 
+        const delivery = chatRoomExtern.sendMessage(textMessage, undefined, true)
         const listMessage: NormalMessage = {
           ...textMessage,
+          delivery,
           type: MessageType.Normal,
           roomScope: 'local',
           localRoomId,
@@ -590,7 +427,6 @@ const ChatRoomDomain = Remesh.domain({
           fromInfo
         }
 
-        chatRoomExtern.sendMessage(textMessage)
         return [
           messageListDomain.command.CreateItemCommand(listMessage),
           SendTextMessageEvent(textMessage),
@@ -609,6 +445,7 @@ const ChatRoomDomain = Remesh.domain({
           ...self,
           id: messageId,
           sendTime: Date.now(),
+          operationId: nanoid(),
           type: SendType.Like
         }
         const listMessage: NormalMessage = {
@@ -630,6 +467,7 @@ const ChatRoomDomain = Remesh.domain({
           ...self,
           id: messageId,
           sendTime: Date.now(),
+          operationId: nanoid(),
           type: SendType.Hate
         }
         const listMessage: NormalMessage = {
@@ -737,21 +575,21 @@ const ChatRoomDomain = Remesh.domain({
          * Message chunking to ensure that each message does not exceed WEB_RTC_MAX_MESSAGE_SIZE
          * If the message itself exceeds the size limit, skip syncing that message directly.
          */
-        const pushHistoryMessageList = historyMessages.reduce<SyncHistoryMessage[]>((acc, cur) => {
+        const pushHistoryMessageList = historyMessages.slice(-200).reduce<SyncHistoryMessage[]>((acc, cur) => {
           const pushHistoryMessage: SyncHistoryMessage = {
             ...self,
             id: nanoid(),
             sendTime: Date.now(),
             type: SendType.SyncHistory,
-            messages: [cur as NormalMessage]
+            messages: [{ ...(cur as NormalMessage), fromInfo: sharedRoomInfo(activeLocalRoomId), delivery: undefined }]
           }
           const pushHistoryMessageByteSize = getTextByteSize(JSON.stringify(pushHistoryMessage))
 
-          if (pushHistoryMessageByteSize < WEB_RTC_MAX_MESSAGE_SIZE) {
+          if (pushHistoryMessageByteSize < WEB_RTC_MAX_MESSAGE_SIZE - 128) {
             if (acc.length) {
               const mergedSize = getTextByteSize(JSON.stringify(acc[acc.length - 1])) + pushHistoryMessageByteSize
-              if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE) {
-                acc[acc.length - 1].messages.push(cur as NormalMessage)
+              if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE - 128 && acc[acc.length - 1].messages.length < 64) {
+                acc[acc.length - 1].messages.push(...pushHistoryMessage.messages)
               } else {
                 acc.push(pushHistoryMessage)
               }
@@ -880,9 +718,25 @@ const ChatRoomDomain = Remesh.domain({
     })
 
     domain.effect({
+      name: 'Room.OnDeliveryEffect',
+      impl: ({ get }) =>
+        fromEventPattern<DeliveryUpdate>(chatRoomExtern.onDelivery, (_, unsubscribe: () => void) => unsubscribe()).pipe(
+          map(({ id, state }) => {
+            if (!get(messageListDomain.query.HasItemQuery(id))) return null
+            const message = get(messageListDomain.query.ItemQuery(id))
+            return message.type === MessageType.Normal && message.delivery
+              ? messageListDomain.command.UpdateItemCommand({ ...message, delivery: state })
+              : null
+          })
+        )
+    })
+
+    domain.effect({
       name: 'Room.OnReadyEffect',
       impl: () => {
-        const onReady$ = fromEventPattern<string>(chatRoomExtern.onReady).pipe(
+        const onReady$ = fromEventPattern<string>(chatRoomExtern.onReady, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           map((roomId) => {
             return [
               SetConnectionStateCommand('connected'),
@@ -898,7 +752,9 @@ const ChatRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnJoinRoomEffect',
       impl: () => {
-        const onJoinRoom$ = fromEventPattern<string>(chatRoomExtern.onJoinRoom).pipe(
+        const onJoinRoom$ = fromEventPattern<string>(chatRoomExtern.onJoinRoom, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           mergeMap((peerId) => {
             // console.log('onJoinRoom', peerId)
             if (chatRoomExtern.peerId === peerId) {
@@ -934,13 +790,15 @@ const ChatRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnMessageEffect',
       impl: ({ get }) => {
-        const onMessage$ = fromEventPattern<RoomMessage>(chatRoomExtern.onMessage).pipe(
+        const onMessage$ = fromEventPattern<RoomMessage>(chatRoomExtern.onMessage, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           mergeMap((message) => {
-            // Filter out messages that do not conform to the format
-            if (!checkMessageFormat(message)) {
-              return EMPTY
+            const localRoomId = get(ActiveLocalRoomIdQuery())
+            if (message.type === SendType.Text) {
+              if (get(messageListDomain.query.HasItemQuery(message.id))) return EMPTY
+              message = { ...message, fromInfo: sharedRoomInfo(localRoomId) }
             }
-
             const messageEvent$ = of(OnMessageEvent(message))
 
             const textMessageEvent$ = of(message.type === SendType.Text ? OnTextMessageEvent(message) : null)
@@ -961,7 +819,8 @@ const ChatRoomDomain = Remesh.domain({
                     canPassPresencePromptCooldown(get, message.userId, localRoomId)
 
                   const lastMessageTime = get(LastMessageTimeQuery())
-                  const needSyncHistory = lastMessageTime > message.lastMessageTime
+                  const isFirstPacketFromPeer = !existUser?.peerIds.includes(message.peerId)
+                  const needSyncHistory = isFirstPacketFromPeer || lastMessageTime > message.lastMessageTime
 
                   return of(
                     UpdateUserListCommand({ type: 'create', user: message }),
@@ -979,7 +838,7 @@ const ChatRoomDomain = Remesh.domain({
                     needSyncHistory
                       ? SendSyncHistoryMessageCommand({
                           peerId: message.peerId,
-                          lastMessageTime: message.lastMessageTime
+                          lastMessageTime: isFirstPacketFromPeer ? 0 : message.lastMessageTime
                         })
                       : null
                   )
@@ -987,12 +846,17 @@ const ChatRoomDomain = Remesh.domain({
 
                 case SendType.SyncHistory: {
                   return of(
-                    ...message.messages.map((historyMessage) =>
-                      messageListDomain.command.UpsertItemCommand({
-                        ...historyMessage,
-                        localRoomId: historyMessage.localRoomId ?? get(ActiveLocalRoomIdQuery())
-                      })
-                    )
+                    ...message.messages
+                      .filter((item) => !item.localRoomId || item.localRoomId === localRoomId)
+                      .map((item) =>
+                        messageListDomain.command.CreateItemCommand({
+                          ...item,
+                          localRoomId,
+                          fromInfo: sharedRoomInfo(localRoomId),
+                          likeUsers: [],
+                          hateUsers: []
+                        })
+                      )
                   )
                 }
 
@@ -1017,6 +881,11 @@ const ChatRoomDomain = Remesh.domain({
                     return EMPTY
                   }
                   const _message = get(messageListDomain.query.ItemQuery(message.id)) as NormalMessage
+                  if (
+                    _message.type !== MessageType.Normal ||
+                    (_message.localRoomId ?? getCurrentDomainRoomId()) !== localRoomId
+                  )
+                    return EMPTY
                   const type = message.type === 'Like' ? 'likeUsers' : 'hateUsers'
                   return of(
                     messageListDomain.command.UpdateItemCommand({
@@ -1070,7 +939,9 @@ const ChatRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnLeaveRoomEffect',
       impl: ({ get }) => {
-        const onLeaveRoom$ = fromEventPattern<string>(chatRoomExtern.onLeaveRoom).pipe(
+        const onLeaveRoom$ = fromEventPattern<string>(chatRoomExtern.onLeaveRoom, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           map((peerId) => {
             if (get(JoinStatusModule.query.IsInitialQuery())) {
               return null
@@ -1114,7 +985,9 @@ const ChatRoomDomain = Remesh.domain({
     domain.effect({
       name: 'Room.OnErrorEffect',
       impl: () => {
-        const onRoomError$ = fromEventPattern<Error>(chatRoomExtern.onError).pipe(
+        const onRoomError$ = fromEventPattern<Error>(chatRoomExtern.onError, (_, unsubscribe: () => void) =>
+          unsubscribe()
+        ).pipe(
           map((error) => {
             const message = error.message.toLowerCase()
             const transientConnectionErrorPatterns = [

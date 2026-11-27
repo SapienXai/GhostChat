@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
 import { cn } from '@/utils'
+import { parseWebUrl, safeMarkdownUrl } from '@/utils/sharedSiteInfo'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { Light as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { atomOneDark } from 'react-syntax-highlighter/dist/esm/styles/hljs'
@@ -15,36 +16,6 @@ import xml from 'react-syntax-highlighter/dist/esm/languages/hljs/xml'
 export interface MarkdownProps {
   children?: string
   className?: string
-}
-
-const safeProtocol = /^(https?|ircs?|mailto|xmpp|data)$/i
-
-/**
- * https://github.com/remarkjs/react-markdown/blob/baad6c53764e34c4ead41e2eaba176acfc87538a/lib/index.js#L293
- */
-const urlTransform = (value: string) => {
-  // Same as:
-  // <https://github.com/micromark/micromark/blob/929275e/packages/micromark-util-sanitize-uri/dev/index.js#L34>
-  // But without the `encode` part.
-  const colon = value.indexOf(':')
-  const questionMark = value.indexOf('?')
-  const numberSign = value.indexOf('#')
-  const slash = value.indexOf('/')
-
-  if (
-    // If there is no protocol, it’s relative.
-    colon < 0 ||
-    // If the first colon is after a `?`, `#`, or `/`, it’s not a protocol.
-    (slash > -1 && colon > slash) ||
-    (questionMark > -1 && colon > questionMark) ||
-    (numberSign > -1 && colon > numberSign) ||
-    // It is a protocol, it should be allowed.
-    safeProtocol.test(value.slice(0, colon))
-  ) {
-    return value
-  }
-
-  return ''
 }
 
 // Register languages
@@ -61,7 +32,9 @@ const Markdown: FC<MarkdownProps> = ({ children = '', className }) => {
   return (
     <div className={cn(className, 'prose prose-sm prose-slate break-words dark:text-slate-50')}>
       <ReactMarkdown
-        urlTransform={urlTransform}
+        urlTransform={(value, key) =>
+          key === 'src' ? safeMarkdownUrl(value, key) || parseWebUrl(value)?.href || '' : safeMarkdownUrl(value, key)
+        }
         components={{
           h1: ({ className, ...props }) => (
             <h1 className={cn('my-2 mt-0 font-semibold text-2xl dark:text-slate-50', className)} {...props} />
@@ -75,17 +48,30 @@ const Markdown: FC<MarkdownProps> = ({ children = '', className }) => {
           h4: ({ className, ...props }) => (
             <h4 className={cn('mb-2 mt-0 font-semibold dark:text-slate-50', className)} {...props} />
           ),
-          img: ({ className, alt, ...props }) => (
-            <img className={cn('my-2 max-w-[100%] rounded', className)} alt={alt} {...props} />
-          ),
+          img: ({ className, alt, src, title }) => {
+            if (typeof src !== 'string' || !src) return <span>{alt}</span>
+            if (!safeMarkdownUrl(src, 'src')) {
+              return (
+                <a href={src} target="_blank" rel="noopener noreferrer">
+                  {alt || 'Open external image'}
+                </a>
+              )
+            }
+            return (
+              <img
+                className={cn('my-2 max-w-[100%] rounded', className)}
+                alt={alt ?? ''}
+                src={src}
+                title={title}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
+              />
+            )
+          },
           strong: ({ className, ...props }) => <strong className={cn('dark:text-slate-50', className)} {...props} />,
           a: ({ className, ...props }) => (
-            <a
-              className={cn('text-blue-500', className)}
-              target={props.href || '_blank'}
-              rel="noopener noreferrer"
-              {...props}
-            />
+            <a className={cn('text-blue-500', className)} target="_blank" rel="noopener noreferrer" {...props} />
           ),
           ul: ({ className, ...props }) => {
             Reflect.deleteProperty(props, 'ordered')

@@ -7,9 +7,8 @@ import { createRoot } from 'react-dom/client'
 import type { Manager } from 'danmu'
 import { create } from 'danmu'
 import { LocalStorageImpl } from './Storage'
-import type { AppStatus } from '../AppStatus'
+import { defaultStatusState, type AppStatus } from '../AppStatus'
 import { APP_STATUS_STORAGE_KEY } from '@/constants/config'
-import { EVENT } from '@/constants/event'
 
 export class Danmaku {
   private container?: Element
@@ -25,8 +24,11 @@ export class Danmaku {
               data: manager.data,
               onClick: async () => {
                 const appStatus = await LocalStorageImpl.value.get<AppStatus>(APP_STATUS_STORAGE_KEY)
-                LocalStorageImpl.value.set<AppStatus>(APP_STATUS_STORAGE_KEY, { ...appStatus!, open: true, unread: 0 })
-                dispatchEvent(new CustomEvent(EVENT.APP_OPEN))
+                await LocalStorageImpl.value.set<AppStatus>(APP_STATUS_STORAGE_KEY, {
+                  ...(appStatus ?? defaultStatusState),
+                  open: true,
+                  unread: 0
+                })
               },
               onMouseEnter: () => manager.pause(),
               onMouseLeave: () => manager.resume()

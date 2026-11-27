@@ -14,6 +14,7 @@ export interface SimulatedPresenceCharacter {
   name: string
   avatar: string
   type: SimulatedPresenceType
+  source: 'simulated'
   status: SimulatedPresenceStatus
 }
 
@@ -97,12 +98,12 @@ const SIMULATED_STATUSES: SimulatedPresenceStatus[] = [
   'error'
 ]
 
-const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min
+const randomInt = (min: number, max: number, random = Math.random) => Math.floor(random() * (max - min + 1)) + min
 
-const shuffle = <T>(list: T[]): T[] => {
+const shuffle = <T>(list: T[], random: () => number): T[] => {
   const next = [...list]
   for (let index = next.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1))
+    const swapIndex = Math.floor(random() * (index + 1))
     const current = next[index]
     next[index] = next[swapIndex]
     next[swapIndex] = current
@@ -110,24 +111,24 @@ const shuffle = <T>(list: T[]): T[] => {
   return next
 }
 
-const pickRandomInRange = (list: SimulatedPresenceCharacter[], min: number, max: number) => {
+const pickRandomInRange = (list: SimulatedPresenceCharacter[], min: number, max: number, random: () => number) => {
   const safeMin = Math.min(min, list.length)
   const safeMax = Math.min(max, list.length)
-  const count = randomInt(safeMin, safeMax)
-  return shuffle(list).slice(0, count)
+  const count = randomInt(safeMin, safeMax, random)
+  return shuffle(list, random).slice(0, count)
 }
 
-const withRandomStatuses = (list: SimulatedPresenceCharacter[]) => {
+const withRandomStatuses = (list: SimulatedPresenceCharacter[], random: () => number) => {
   const next = list.map((character) => ({
     ...character,
-    status: SIMULATED_STATUSES[randomInt(0, SIMULATED_STATUSES.length - 1)]
+    status: SIMULATED_STATUSES[randomInt(0, SIMULATED_STATUSES.length - 1, random)]
   }))
 
   if (next.length >= 2 && next.every((character) => character.status === 'online')) {
-    const forceIndex = randomInt(0, next.length - 1)
+    const forceIndex = randomInt(0, next.length - 1, random)
     next[forceIndex] = {
       ...next[forceIndex],
-      status: SIMULATED_STATUSES[randomInt(1, SIMULATED_STATUSES.length - 1)]
+      status: SIMULATED_STATUSES[randomInt(1, SIMULATED_STATUSES.length - 1, random)]
     }
   }
 
@@ -138,11 +139,17 @@ const extendWithExtra = (
   base: SimulatedPresenceCharacter[],
   all: SimulatedPresenceCharacter[],
   minExtra: number,
-  maxExtra: number
+  maxExtra: number,
+  random: () => number
 ) => {
   const baseIds = new Set(base.map((character) => character.id))
   const remaining = all.filter((character) => !baseIds.has(character.id))
-  const extra = pickRandomInRange(remaining, Math.min(minExtra, remaining.length), Math.min(maxExtra, remaining.length))
+  const extra = pickRandomInRange(
+    remaining,
+    Math.min(minExtra, remaining.length),
+    Math.min(maxExtra, remaining.length),
+    random
+  )
   return [...base, ...extra]
 }
 
@@ -165,6 +172,7 @@ const createCharacters = (
     name,
     avatar: createAvatar(name, accents[index % accents.length]),
     type,
+    source: 'simulated',
     status: 'online'
   }))
 
@@ -198,28 +206,31 @@ export const EMPTY_SIMULATED_PRESENCE_STATE: SimulatedPresenceState = {
 export const getRandomPresenceRefreshMs = () =>
   randomInt(SIMULATED_PRESENCE_REFRESH_MIN_MS, SIMULATED_PRESENCE_REFRESH_MAX_MS)
 
-export const createSimulatedPresenceState = (): SimulatedPresenceState => {
-  const localBots = pickRandomInRange(BOT_CHARACTERS, 0, 3)
-  const localAi = pickRandomInRange(AI_CHARACTERS, 0, 3)
+export const createSimulatedPresenceState = (random = Math.random): SimulatedPresenceState => {
+  const localBots = pickRandomInRange(BOT_CHARACTERS, 0, 3, random)
+  const localAi = pickRandomInRange(AI_CHARACTERS, 0, 3, random)
   return {
     local: {
-      botsOnline: withRandomStatuses(localBots),
-      aiOnline: withRandomStatuses(localAi)
+      botsOnline: withRandomStatuses(localBots, random),
+      aiOnline: withRandomStatuses(localAi, random)
     },
     global: {
-      botsOnline: withRandomStatuses(extendWithExtra(localBots, BOT_CHARACTERS, 1, 2)),
-      aiOnline: withRandomStatuses(extendWithExtra(localAi, AI_CHARACTERS, 1, 2))
+      botsOnline: withRandomStatuses(extendWithExtra(localBots, BOT_CHARACTERS, 1, 2, random), random),
+      aiOnline: withRandomStatuses(extendWithExtra(localAi, AI_CHARACTERS, 1, 2, random), random)
     }
   }
 }
 
-export const createNextSimulatedPresenceState = (previous?: SimulatedPresenceState): SimulatedPresenceState => {
-  if (!previous) return createSimulatedPresenceState()
+export const createNextSimulatedPresenceState = (
+  previous?: SimulatedPresenceState,
+  random = Math.random
+): SimulatedPresenceState => {
+  if (!previous) return createSimulatedPresenceState(random)
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    const next = createSimulatedPresenceState()
+    const next = createSimulatedPresenceState(random)
     if (hasChanged(previous, next)) {
       return next
     }
   }
-  return createSimulatedPresenceState()
+  return createSimulatedPresenceState(random)
 }

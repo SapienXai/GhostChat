@@ -1,99 +1,48 @@
+import { browser } from 'wxt/browser'
+
+const providers = ['ethereum', 'phantom', 'solana', 'web3'] as const
+type Provider = (typeof providers)[number]
+
 export interface WalletInfo {
   isDetected: boolean
-  provider?: 'ethereum' | 'solana' | 'phantom' | 'web3'
-  chainId?: string
-  chainName?: string
-  error?: string
+  provider?: Provider
 }
 
-// Chain ID to human-readable name mapping
-const CHAIN_NAMES: Record<string, string> = {
-  '0x1': 'Ethereum',
-  '0x89': 'Polygon',
-  '0xa4b1': 'Arbitrum',
-  '0xa': 'Optimism',
-  '0x38': 'BSC',
-  '0xa86a': 'Avalanche',
-  '0xfa': 'Fantom',
-  '0x2105': 'Base',
-  '0xa4ec': 'Celo',
-  '0x144': 'zkSync Era'
+function isProvider(value: unknown): value is Provider {
+  return providers.some((provider) => provider === value)
 }
 
-export const getWalletInfo = async (): Promise<WalletInfo> => {
-  try {
-    // Check for Ethereum provider
-    if ((window as any).ethereum) {
-      try {
-        const provider = (window as any).ethereum
-        // Safe read-only call - doesn't trigger wallet connection
-        const chainId = await provider.request({
-          method: 'eth_chainId'
-        })
+export function observeWalletInfo(onResult: (info: WalletInfo) => void) {
+  const token = crypto.randomUUID()
+  const script = document.createElement('script')
+  script.src = browser.runtime.getURL('/inject-wallet-detect.js')
+  script.dataset.ghostchatToken = token
 
-        return {
-          isDetected: true,
-          provider: 'ethereum',
-          chainId,
-          chainName: CHAIN_NAMES[chainId] || `Chain ${parseInt(chainId, 16)}`
-        }
-      } catch {
-        // Provider exists but blocked the request
-        return {
-          isDetected: true,
-          provider: 'ethereum',
-          error: 'Provider detected but unavailable'
-        }
-      }
-    }
-
-    // Check for Solana providers
-    if ((window as any).solana || (window as any).phantom?.solana) {
-      const provider = (window as any).solana || (window as any).phantom?.solana
-
-      try {
-        // For Solana, we can't safely get network without connecting
-        // Just detect presence
-        return {
-          isDetected: true,
-          provider: provider.isPhantom ? 'phantom' : 'solana',
-          chainName: 'Solana'
-        }
-      } catch {
-        return {
-          isDetected: true,
-          provider: 'solana',
-          chainName: 'Solana',
-          error: 'Provider detected but unavailable'
-        }
-      }
-    }
-
-    // Check for legacy web3
-    if ((window as any).web3) {
-      return {
-        isDetected: true,
-        provider: 'web3',
-        chainName: 'Legacy Web3'
-      }
-    }
-
-    return { isDetected: false }
-  } catch (error) {
-    return {
-      isDetected: false,
-      error: `Detection failed: ${error}`
-    }
+  const stop = () => {
+    window.clearTimeout(timeout)
+    window.removeEventListener('message', receive)
+    script.remove()
   }
-}
-
-export const getProviderIcon = (provider?: WalletInfo['provider']): string => {
-  const icons: Record<string, string> = {
-    ethereum: '⟠',
-    solana: '◎',
-    phantom: '👻',
-    web3: '🌐'
+  function receive(event: MessageEvent<unknown>) {
+    if (
+      event.source !== window ||
+      event.origin !== window.location.origin ||
+      !event.data ||
+      typeof event.data !== 'object' ||
+      !('token' in event.data) ||
+      event.data.token !== token ||
+      !('type' in event.data) ||
+      event.data.type !== 'ghostchat-wallet-context'
+    )
+      return
+    const provider = 'provider' in event.data ? event.data.provider : undefined
+    stop()
+    onResult(isProvider(provider) ? { isDetected: true, provider } : { isDetected: false })
   }
 
-  return icons[provider || ''] || '👛'
+  const timeout = window.setTimeout(stop, 1000)
+  script.onerror = stop
+  window.addEventListener('message', receive)
+  document.documentElement.append(script)
+  return stop
 }

@@ -14,7 +14,7 @@ import Timer from '@resreq/timer'
 import ExampleImage from '@/assets/images/example.jpg'
 import { PulsatingButton } from '@/components/magicui/pulsating-button'
 import { BlurFade } from '@/components/magicui/blur-fade'
-import { motion } from 'framer-motion'
+import { motion } from 'motion/react'
 import { WordRotate } from '@/components/magicui/word-rotate'
 
 const mockTextList = [

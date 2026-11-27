@@ -77,18 +77,9 @@ export default function App() {
   }, [chatRoomDomain, send, virtualRoomDomain])
 
   useEffect(() => {
-    if (messageListLoadFinished) {
-      if (userInfoSetFinished) {
-        joinRoom()
-      } else {
-        // Clear simulated data when refreshing on the setup page
-        send(messageListDomain.command.ClearListCommand())
-        joinRequestedRef.current.chat = false
-        joinRequestedRef.current.virtual = false
-      }
-    }
+    if (messageListLoadFinished && userInfoSetFinished) joinRoom()
     return () => leaveRoom()
-  }, [joinRoom, leaveRoom, messageListLoadFinished, send, userInfoSetFinished, messageListDomain])
+  }, [joinRoom, leaveRoom, messageListLoadFinished, userInfoSetFinished])
 
   useEffect(() => {
     danmakuIsEnabled && send(danmakuDomain.command.MountCommand(danmakuContainerRef.current!))
@@ -98,11 +89,16 @@ export default function App() {
   }, [danmakuIsEnabled])
 
   useEffect(() => {
-    window.addEventListener('beforeunload', leaveRoom)
-    return () => {
-      window.removeEventListener('beforeunload', leaveRoom)
+    const restoreRoom = (event: PageTransitionEvent) => {
+      if (event.persisted && messageListLoadFinished && userInfoSetFinished) joinRoom()
     }
-  }, [leaveRoom])
+    window.addEventListener('pagehide', leaveRoom)
+    window.addEventListener('pageshow', restoreRoom)
+    return () => {
+      window.removeEventListener('pagehide', leaveRoom)
+      window.removeEventListener('pageshow', restoreRoom)
+    }
+  }, [joinRoom, leaveRoom, messageListLoadFinished, userInfoSetFinished])
 
   const themeMode =
     userInfo?.themeMode === 'system' ? (checkDarkMode() ? 'dark' : 'light') : (userInfo?.themeMode ?? 'light')

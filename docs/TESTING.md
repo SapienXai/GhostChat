@@ -52,7 +52,8 @@ GHOSTCHAT_PEER_LEVELS=10,20 GHOSTCHAT_MATRIX_NO_TRACE=1 \
   pnpm exec playwright test -g 'independent participant profiles' --repeat-each=3
 GHOSTCHAT_RESOURCE_CYCLES=1 pnpm exec playwright test -g 'resource control|widget mount cycles|100 scope switches|Danmaku unmounts'
 GHOSTCHAT_RESOURCE_HISTORY=1 pnpm exec playwright test -g 'controlled persisted history'
-GHOSTCHAT_SOAK_MINUTES=120 GHOSTCHAT_SOAK_ICE=1 GHOSTCHAT_SOAK_LOG=.output/certification/soak-final-120.jsonl \
+GHOSTCHAT_SOAK_MINUTES=120 GHOSTCHAT_SOAK_ICE=1 GHOSTCHAT_MATRIX_NO_TRACE=1 \
+  GHOSTCHAT_SOAK_LOG=.output/certification/soak-final-120.jsonl \
   pnpm exec playwright test -g 'message soak'
 bash scripts/certify-turn.sh
 ```

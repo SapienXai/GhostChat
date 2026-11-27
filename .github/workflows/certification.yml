@@ -68,6 +68,8 @@ jobs:
         env:
           GHOSTCHAT_SOAK_MINUTES: ${{ inputs.soak_minutes }}
           GHOSTCHAT_SOAK_LOG: .output/certification/soak.jsonl
+          GHOSTCHAT_SOAK_ICE: '1'
+          GHOSTCHAT_MATRIX_NO_TRACE: '1'
         run: pnpm exec playwright test -g 'message soak'
       - name: Widget, peer and Danmaku resource lifecycles
         if: inputs.suite == 'resources'

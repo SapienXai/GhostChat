@@ -692,7 +692,7 @@ index a14ed4ac4da69b633d1f5588e1d4d3440a8a6676..7ebb792a9664f01150833ca31aa3132c
 +  join = (i, h) => {
 +    if ((this.#i.debug('join:', i, h), this.#h.state !== 'ready'))
 +      throw new Error('Cannot join room until signaling is ready.')
-+    return new f({ debug: this.#i.logLevel, signaling: this.#h, roomId: i, metadata: h })
++    return new f({ debug: this.#i.logLevel, signaling: this.#h, roomId: i, metadata: h, rtcConfig: this.#u })
 +  }
 +  close = () => {
 +    this.#i.debug('close'), this.removeAllListeners(), this.#s(), this.#h.disconnect(), this.emit('close')

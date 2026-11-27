@@ -58,7 +58,7 @@ async function exchange(sender, receiver, body) {
   const textbox = sender.page.locator('ghost-chat textarea')
   await textbox.fill(body)
   await textbox.press('Enter')
-  await expect(receiver.page.getByText(body, { exact: true })).toHaveCount(1)
+  await expect(receiver.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
   await expect(sender.page.getByText('Received by a peer').last()).toBeVisible()
 }
 
@@ -82,7 +82,9 @@ try {
     const launcher = a.page.getByRole('button', { name: /^(?:Open|Close) GhostChat$/ })
     await launcher.waitFor()
     if ((await launcher.getAttribute('aria-expanded')) === 'false') await launcher.click()
-    await expect(a.page.getByText('Firefox local certification message', { exact: true })).toHaveCount(1)
+    await expect(
+      a.page.locator('[data-message-id]').getByText('Firefox local certification message', { exact: true })
+    ).toHaveCount(1)
     await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
     console.log(
       'Firefox setup, Local and Global messaging, acknowledgements, simulated presence, reload history and rejoin passed.'

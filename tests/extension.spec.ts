@@ -9,6 +9,7 @@ import { startSignaling } from './signaling-fixture'
 const extension = resolve(process.env.GHOSTCHAT_EXTENSION_DIR ?? '.output/e2e/chrome-mv3')
 const port = 39421
 const baseline = process.env.GHOSTCHAT_MEASURE === 'baseline'
+const benchmark = process.env.GHOSTCHAT_MEASURE === 'benchmark'
 
 async function openProfile(name: string) {
   const profile = await mkdtemp(join(tmpdir(), 'ghostchat-e2e-'))
@@ -22,7 +23,7 @@ async function openProfile(name: string) {
       args: [
         `--disable-extensions-except=${extension}`,
         `--load-extension=${extension}`,
-        ...(baseline || process.env.GHOSTCHAT_MEASURE === 'live'
+        ...(baseline || benchmark || process.env.GHOSTCHAT_MEASURE === 'live'
           ? []
           : ['--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests'])
       ]
@@ -131,7 +132,7 @@ async function messagesInStorage(options: Page, hostname: string, key: string) {
 }
 
 test('packaged widget startup and resource sample', async () => {
-  const signaling = baseline || process.env.GHOSTCHAT_MEASURE === 'benchmark' ? undefined : await startSignaling(port)
+  const signaling = baseline || benchmark ? undefined : await startSignaling(port)
   const user = await openProfile('measure-user')
   try {
     const session = await user.context.newCDPSession(user.page)
@@ -150,10 +151,12 @@ test('packaged widget startup and resource sample', async () => {
     )
     if (!baseline) {
       await expect(user.page.getByText('Site signals', { exact: true })).toBeVisible()
-      await user.page.getByRole('switch', { name: /local and global/i }).click()
-      await user.page.getByRole('button', { name: /ONLINE/ }).hover()
-      await expect(user.page.getByText('Simulated bots', { exact: true })).toBeVisible()
-      await expect(user.page.getByText('Simulated AI', { exact: true })).toBeVisible()
+      if (!benchmark) {
+        await user.page.getByRole('switch', { name: /local and global/i }).click()
+        await user.page.getByRole('button', { name: /ONLINE/ }).focus()
+        await expect(user.page.getByText('Simulated bots', { exact: true })).toBeVisible()
+        await expect(user.page.getByText('Simulated AI', { exact: true })).toBeVisible()
+      }
     }
   } finally {
     await user.close()

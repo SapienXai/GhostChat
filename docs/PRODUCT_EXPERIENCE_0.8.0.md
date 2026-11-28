@@ -70,3 +70,61 @@ Build outputs are in this 0.8.0 worktree's `.output/`. The compiled package vers
 2. For upgrade, start with the exact 0.7.0 ZIP in a disposable profile. Keep the browser profile and extension identity. In Chromium, replace files at the same absolute unpacked directory, then reload the extension. Reopen the same sites and check profile, preferences, Local/Global history and widget position. Send a new message to a v2 peer.
 
 The engineering and product candidate is ready for owner review on the tested browsers. Store signing and physical network/sleep/OS-notification acceptance are outside this run. The 0.7.0 status remains **22 PASS, 0 FAIL, 3 BLOCKED** and its separate production decision remains NO-GO. The 0.8.0 build is a branch candidate.
+
+## Final-polish candidate
+
+The final-polish branch starts at reviewed master `45cc427c1f3020c99e9303a85a84e226a8c2c290`. Its runtime and build inputs are frozen at `ab9cb34db2a4a27b5d9773da4cd5f08554568c74`. The reports and checksums above identify the earlier candidate.
+
+### What changed
+
+- The compact peer-confirmation cue means at least one peer accepted that specific outgoing message. Its accessible label and the message menu both describe the confirmation. Pending uses a clock. Local only and Delivery unconfirmed remain visible on their individual messages. A room-scoped live region reports transitions from pending without speaking restored history.
+- On a fine pointer, message actions appear on row hover, focus or when the menu is open. Coarse and hybrid devices keep an explicit touch target. The slot stays the same width. The existing header, launcher, composer and theme behavior carry forward.
+- Ghost Town distinguishes history loading and errors, quiet rooms waiting for a peer, connected rooms awaiting a first message, connection progress and offline states. Quiet rooms prioritize Discover. Connected rooms prioritize writing. The starter inserts editable text at the end of the current room’s draft, within the composer limit. It retains mentions, attachments and reply context.
+- The measured large-history path uses the already installed React Virtuoso above 200 records. The ordinary list remains for shorter conversations. Both use the same chronology and grouping rules. Stable IDs, older-reply navigation and a retained-message check support navigation across the rendered window. The retention limit, wire protocol and storage model carry forward.
+
+### Runtime evidence
+
+The native capture uses disposable Chrome 158 profiles, the same synthetic conversation and the 800-pixel viewport height. `.output/final-polish/visuals/{before,after}/` contains 320, 390, 480 and 1280 px views for grouped chat, an open message menu, quiet Local, Global, Discover and a saved unconfirmed send. The 320/390 views use light and the 480/1280 views use dark. Synthetic delivery history uses the actual storage format, and active Local and Global conversations use two browser peers. The before package is the exact Chat UI Polish package verified by the [reviewed master CI](https://github.com/SapienXai/GhostChat/actions/runs/46149731913).
+
+The direct upgrade exercise uses the published Chrome 0.6.4 ZIP with SHA-256 `490889f74694efa664776635922276ba702065e73aaa24d9e529a82a6546d12d`. The Chrome 0.7.0 interoperability reference has SHA-256 `1ad58808769f8692cb9b78157ea54af95783eb0411b86a768adb068dae3bd7b8`. Independent profiles use the same unpacked path through upgrade and rollback, retain legacy history on two origins and attest actual service worker source against the ZIP. Read the local `.output/final-polish/upgrade.log` for exact delivery, profile, reaction, restart, rollback and protocol-separation assertions. Signed stores, Edge direct upgrade and Firefox direct upgrade are separate channels.
+
+### Long-history measurements
+
+Baseline and final used the same native Chrome 158 macOS executable, installed production-mode bundles, isolated WSS/WebRTC fixture, 480 × 800 viewport and three disposable profiles per scenario and phase. Each sample opened the actual stored history, inspected an older reply, scrolled, typed, switched scopes, resized to 390 and back, and reloaded. Elapsed timings include Playwright overhead. Cells show a median and its min–max band. Persisted bytes are the UTF-8 JSON measurement of returned records, including any join prompt retained by the normal storage contract. Each benchmark includes realistic authors, Markdown and a cross-history reply. Mixed runs also add mentions, reactions and bounded inline images.
+
+| Room / fixture    | Persisted records / bytes | Open ms                             | Reload ms                           | Input ms                   | DOM nodes after GC                              |
+| ----------------- | ------------------------- | ----------------------------------- | ----------------------------------- | -------------------------- | ----------------------------------------------- |
+| Local 100 text    | 101 / 29,412              | 244 [240–252] → 236 [222–242]       | 136 [130–145] → 145 [132–145]       | 15 [14–16] → 15 [15–15]    | 7,093 [7,093–7,093] → 8,144 [8,144–8,144]       |
+| Local 1,000 text  | 1,001 / 292,404           | 504 [494–507] → 471 [466–490]       | 659 [656–663] → 352 [349–353]       | 68 [66–68] → 10 [10–11]    | 65,472 [65,472–65,472] → 1,101 [1,101–1,101]    |
+| Local 5,000 text  | 5,000 / 1,468,864         | 1,685 [1,660–1,700] → 491 [489–491] | 3,108 [3,082–3,140] → 362 [362–364] | 306 [303–332] → 10 [10–10] | 324,826 [324,826–324,826] → 1,202 [1,202–1,202] |
+| Global 100 text   | 100 / 40,950              | 274 [260–280] → 262 [255–262]       | 124 [123–136] → 125 [125–136]       | 16 [15–20] → 16 [15–16]    | 8,071 [8,071–8,071] → 8,476 [8,476–8,476]       |
+| Global 500 text   | 500 / 205,208             | 391 [381–398] → 513 [508–514]       | 283 [279–285] → 379 [377–391]       | 45 [38–45] → 9 [9–10]      | 37,913 [37,913–37,913] → 1,138 [1,138–1,138]    |
+| Local 100 mixed   | 101 / 35,730              | 240 [239–241] → 244 [239–244]       | 151 [149–154] → 152 [150–157]       | 16 [16–17] → 17 [17–17]    | 8,085 [8,085–8,085] → 9,141 [9,141–9,141]       |
+| Local 1,000 mixed | 1,001 / 366,660           | 557 [557–559] → 475 [475–495]       | 734 [711–743] → 347 [345–352]       | 74 [73–78] → 10 [9–10]     | 75,549 [75,549–75,549] → 1,101 [1,101–1,101]    |
+| Local 5,000 mixed | 5,000 / 1,850,709         | 1,947 [1,947–2,014] → 491 [482–502] | 2,926 [2,859–3,376] → 366 [362–368] | 379 [377–380] → 10 [10–11] | 375,264 [375,264–375,264] → 1,314 [1,314–1,314] |
+| Global 100 mixed  | 100 / 47,273              | 273 [253–275] → 277 [263–278]       | 137 [136–141] → 139 [137–139]       | 16 [12–16] → 17 [15–17]    | 8,145 [8,145–8,145] → 8,555 [8,555–8,555]       |
+| Global 500 mixed  | 500 / 242,418             | 410 [392–410] → 508 [499–518]       | 280 [278–285] → 378 [378–379]       | 46 [39–46] → 10 [9–10]     | 38,311 [38,311–38,311] → 1,139 [1,139–1,139]    |
+
+Large Local histories justified mounting a window of rows. In the 5,000-record mixed case, the median composer interaction dropped from 379 to 10 ms and reload from 2,926 to 366 ms. The 100-record paths remain ordinary lists. At the Global limit, first open was about 0.10–0.12 seconds slower and input was approximately 0.04 seconds faster per interaction. This is the measured initial-window trade-off. All 500 Global records remained stored.
+
+The detailed `.output/final-polish/benchmark-matrix.tsv` separates natural and forced GC and records the composer, older-reply, scope, resize, scroll, Long Task, rendered row, listener and whole-profile process measurements. Read `benchmark-before.log` and `benchmark-after.log` for the 60 samples. The reload Long Task observer covers the last loaded document. The 12-frame scroll sample is descriptive. Whole-profile RSS/CPU includes all child processes and the Options tab.
+
+A separate 1,000-record mixed run in each package measured a real incoming message while tailing and while reading older history. Tail delivery was visible in 208 → 134 ms. Storage observation while reading was 286 → 71 ms. These are one-run end-to-end observations. Both runs exercised older-reply navigation, Latest messages, resize, repeated close/open and scope toggles, and spare-tab removal back to the two expected signaling sockets.
+
+### Package and publication evidence
+
+| Target      | Unpacked directory     | Exact candidate ZIP SHA-256                                        |
+| ----------- | ---------------------- | ------------------------------------------------------------------ |
+| Chrome MV3  | `.output/chrome-mv3/`  | `8c76d556639aca314151c07a5d3ed6a28e500d94d3ffe56813baca46ebdf1c23` |
+| Edge MV3    | `.output/edge-mv3/`    | `8c76d556639aca314151c07a5d3ed6a28e500d94d3ffe56813baca46ebdf1c23` |
+| Firefox MV2 | `.output/firefox-mv2/` | `72e9479b17870e3475583b949ddb824d2ad19cb23f4c3e81fc3101241efb58ec` |
+
+The metadata rehearsal changed only the `update.json` entry in every ZIP and produced three new archive hashes. The evidence `.output/final-polish/metadata-rehearsal.tsv` compares every entry for the isolated rehearsal. The tested candidates and public master metadata advertise 0.6.4, which is also GitHub Latest. Follow the [0.8.0 approval checklist](./RELEASE_CHECKLIST.md#prepare-080-for-owner-approval) for publication order and the website fallback correction. The [0.8.0 release notes](./RELEASE_NOTES_0.8.0.md) include direct upgrade and rollback.
+
+### Owner-only acceptance
+
+- **G07 network switch.** Install the exact candidate on two devices using independent internet connections, such as home Wi-Fi and a cellular hotspot. Exchange Local and Global messages in both directions. Switch one device’s network without refreshing and repeat. Record recovery time, per-recipient copy count, visible send status and network/ICE type if available.
+- **G17 physical sleep.** Keep one peer awake and sleep the other with the browser open. On wake, exchange fresh messages in both scopes before reloading. Look for one copy, retained history, per-message confirmation and recovery without a stuck composer. Record sleep duration, reconnect time and any manual action.
+- **G20 OS notifications.** In Chrome, Edge and Firefox, allow notifications, open two copies of the same site and send from a second profile while the site is out of focus. Verify one native alert, click it to focus the existing receiving tab, then send again with that site focused to verify suppression. Confirm Away and return, and record browser/OS versions and the exact package hash.
+
+These are open physical gates. The 0.7.0 historical record remains **22 PASS, 0 FAIL, 3 BLOCKED**. Signed publisher identities, update and recovery remain separate owner gates.

@@ -23,3 +23,9 @@ To stop the public announcement, restore 0.6.4 as GitHub Latest and revert the m
 For an unpacked rollback, retain the original path, extension identity and browser profile and reload the verified 0.6.4 package. Keep site and extension storage, and expect 0.6.4 and 0.7.0 peers to remain in separate rooms. Signed-store recovery follows the [rules for the installed channel](./RELEASE_CHECKLIST.md#distribution-and-rollback) and requires separate verification.
 
 0.6.4 reads the previous page-origin history. 0.7.0 imports a copy into extension-owned IndexedDB and leaves legacy keys intact. Messages and reactions written only by 0.7.0 will be absent while running 0.6.4. Retain the browser profile to preserve the v2 database for a later 0.7.0 installation under the same extension ID. Legacy chat partners remain on their own rooms throughout the transition.
+
+## Direct 0.6.4 to 0.8.0 transition
+
+The [0.8.0 final-polish evidence](./PRODUCT_EXPERIENCE_0.8.0.md#final-polish-candidate) records the separately tested candidate and exact packages. The recommended cohort can upgrade directly from 0.6.4 after approval. The 0.7.0 candidate remains the v2 recovery reference. 0.7.0 and 0.8.0 share v2 rooms and acknowledgements. 0.6.x stays in separate Local and Global rooms.
+
+Local room IDs use a normalized hostname. The origin of the visited page determines the history and migration storage key. A different scheme or port can therefore have its own history even when it routes to the same Local chat. Reopen the original origins to import their legacy records. Keep the original extension identity and profile through an unpacked rollback and re-upgrade. Follow the [0.8.0 upgrade instructions](./RELEASE_NOTES_0.8.0.md#upgrading-from-064) and retain evidence for any signed-channel acceptance separately.

@@ -166,7 +166,7 @@ const Header: FC = () => {
   )
 
   return (
-    <div className="relative z-10 mx-3 mt-3 grid h-16 grid-flow-col grid-cols-[auto_1fr] items-center justify-between rounded-2xl border border-white/45 bg-white/60 px-4 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/60">
+    <div className="relative z-10 mx-3 mt-3 grid h-16 grid-flow-col grid-cols-[auto_minmax(0,1fr)] items-center justify-between rounded-2xl border border-white/45 bg-white/60 px-4 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/60">
       {web3.isWeb3Site && (
         <span className="absolute right-3 top-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/45 bg-white/75 px-2 py-1 text-[9px] font-medium leading-none text-slate-700 shadow-xs backdrop-blur-sm dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-100">
           <span aria-hidden className="opacity-90">
@@ -191,12 +191,12 @@ const Header: FC = () => {
           </AvatarFallback>
         </Avatar>
       </div>
-      <div className="grid justify-start gap-y-0 pl-0">
+      <div className="grid min-w-0 grid-cols-1 gap-y-0 pl-0">
         <div className="flex items-center gap-2">
           <HoverCard>
             <HoverCardTrigger asChild>
               <Button
-                className="mb-0 ml-[5px] overflow-visible rounded-md p-0 text-slate-700 hover:text-slate-900 dark:text-slate-100 dark:hover:text-white"
+                className="mb-0 ml-[5px] min-w-0 shrink rounded-md p-0 text-slate-700 hover:text-slate-900 dark:text-slate-100 dark:hover:text-white"
                 variant="link"
               >
                 <span className="truncate text-base font-semibold text-slate-600 dark:text-slate-50">

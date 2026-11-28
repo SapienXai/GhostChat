@@ -146,7 +146,7 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
             bottom: `calc(100vh - ${y}px + 22px)`
           }}
           className={cn(
-            `fixed inset-y-10 right-10 z-infinity mb-0 mt-auto box-border grid max-h-[min(calc(100vh_-60px),_1000px)] min-h-[min(375px,calc(100vh_-60px))] grid-flow-col grid-rows-[auto_1fr_auto] overflow-hidden rounded-2xl border border-slate-200/90 bg-[#dbe3ea] font-sans shadow-[0_24px_90px_-38px_rgba(15,23,42,0.9)] dark:border-slate-600/90 dark:bg-gradient-to-br dark:from-[#0d1422] dark:via-[#111a2a] dark:to-[#172235]`,
+            `fixed inset-y-10 right-10 z-infinity mb-0 mt-auto box-border grid max-h-[min(calc(100vh_-60px),_1000px)] min-h-[min(375px,calc(100vh_-60px))] grid-flow-col grid-cols-1 grid-rows-[auto_1fr_auto] overflow-hidden rounded-2xl border border-slate-200/90 bg-[#dbe3ea] font-sans shadow-[0_24px_90px_-38px_rgba(15,23,42,0.9)] dark:border-slate-600/90 dark:bg-gradient-to-br dark:from-[#0d1422] dark:via-[#111a2a] dark:to-[#172235]`,
             className,
             { 'transition-transform': isAnimationComplete }
           )}

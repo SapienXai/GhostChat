@@ -286,6 +286,51 @@ async function messagesInStorage(options: Page, hostname: string, key: string) {
   return (await historyRecords(options, hostname, key)).map(({ body }) => body)
 }
 
+test('the chat composer fits a narrow panel on sites with a long hostname', async () => {
+  const profile = await openProfile('narrow-widget')
+  const hostname = 'long-origin-label-used-to-test-the-ghostchat-composer'
+  await profile.context.route(`https://${hostname}.ghostchat-test.example/**`, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><style>body{font:36px serif} button,textarea{font:inherit;border:7px solid red}</style>'
+    })
+  )
+
+  try {
+    await profile.page.setViewportSize({ width: 480, height: 760 })
+    await openWidget(profile.page, hostname)
+    const composer = profile.page.locator('ghost-chat textarea')
+    const siteName = profile.page.getByRole('button', { name: `${hostname}.ghostchat-test.example`, exact: true })
+    for (const width of [480, 1120, 320, 480]) {
+      await profile.page.setViewportSize({ width, height: 760 })
+      await siteName.focus()
+      await expect(siteName).toBeInViewport({ ratio: 0.99 })
+      await expect
+        .poll(() =>
+          composer.evaluate((element) => {
+            const panel = element.closest<HTMLElement>('.fixed.grid')
+            if (!panel) throw new Error('Chat panel missing')
+            const controls = element.getBoundingClientRect()
+            const container = panel.getBoundingClientRect()
+            return (
+              controls.width > 0 &&
+              panel.scrollLeft === 0 &&
+              container.left >= 0 &&
+              container.right <= window.innerWidth &&
+              controls.left >= container.left &&
+              controls.right <= container.right
+            )
+          })
+        )
+        .toBe(true)
+    }
+    await sendText(profile.page, 'Narrow viewport keyboard send')
+    await expect(profile.page.locator('[data-message-id]').getByText('Narrow viewport keyboard send')).toHaveCount(1)
+  } finally {
+    await profile.close()
+  }
+})
+
 test('packaged widget startup and resource sample', async () => {
   const signaling = baseline || benchmark ? undefined : await startSignaling(port)
   const user = await openProfile('measure-user')

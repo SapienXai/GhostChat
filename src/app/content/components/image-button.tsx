@@ -23,7 +23,14 @@ const ImageButton = ({ onSelect, disabled }: ImageButtonProps) => {
   }
 
   return (
-    <Button disabled={disabled} onClick={handleClick} variant="ghost" size="icon" className="dark:text-white">
+    <Button
+      aria-label="Attach image"
+      disabled={disabled}
+      onClick={handleClick}
+      variant="ghost"
+      size="icon"
+      className="dark:text-white"
+    >
       <ImageIcon className="size-5" />
     </Button>
   )

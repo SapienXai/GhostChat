@@ -10,6 +10,7 @@ export interface MessageInputProps {
   value?: string
   className?: string
   placeholder?: string
+  label?: string
   maxLength?: number
   preview?: boolean
   autoFocus?: boolean
@@ -32,6 +33,7 @@ const MessageInput = ({
   value = '',
   className,
   placeholder = 'Type your message here.',
+  label,
   maxLength = 500,
   onChange,
   onPaste,
@@ -44,15 +46,16 @@ const MessageInput = ({
 }: MessageInputProps & { ref?: Ref<HTMLTextAreaElement | null> }) => {
   return (
     <div className={cn('relative w-full', className)}>
-      <ScrollArea className="box-border max-h-40 w-full bg-white/80 backdrop-blur-md transition-[color,box-shadow] 2xl:max-h-52 dark:bg-slate-900/72">
+      <ScrollArea className="box-border max-h-40 w-full bg-transparent transition-[color,box-shadow] 2xl:max-h-52 dark:bg-transparent">
         <Textarea
+          aria-label={label}
           ref={ref}
           data-ghostchat-message-input="true"
           onPaste={onPaste}
           onKeyDown={onKeyDown}
           autoFocus={autoFocus}
           maxLength={maxLength}
-          rows={4}
+          rows={3}
           value={value}
           spellCheck={false}
           onCompositionStart={onCompositionStart}
@@ -61,7 +64,7 @@ const MessageInput = ({
           onChange={onChange}
           disabled={disabled || loading}
           className={cn(
-            'box-border min-h-[112px] resize-none whitespace-pre-wrap border-none bg-transparent px-2 py-3 pb-10 text-sm text-slate-700 [word-break:break-word] focus-visible:ring-0 dark:text-slate-100',
+            'box-border min-h-[88px] resize-none whitespace-pre-wrap border-none bg-transparent px-2.5 py-2 pr-16 pb-9 text-sm text-slate-700 [word-break:break-word] focus-visible:ring-0 dark:text-slate-100',
             {
               'disabled:opacity-100': loading
             }

@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { EVENT } from '@/constants/event'
 import UserInfoDomain from '@/domain/UserInfo'
 import useTriggerAway from '@/hooks/useTriggerAway'
-import { checkDarkMode, cn } from '@/utils'
+import { cn } from '@/utils'
+import useExtensionTheme from '@/hooks/useExtensionTheme'
 import AppStatusDomain from '@/domain/AppStatus'
 import { messenger } from '@/messenger'
 import useDraggable from '@/hooks/useDraggable'
@@ -27,7 +28,7 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
   const appPosition = useRemeshQuery(appStatusDomain.query.PositionQuery())
 
-  const isDarkMode = userInfo?.themeMode === 'dark' ? true : userInfo?.themeMode === 'light' ? false : checkDarkMode()
+  const isDarkMode = useExtensionTheme(userInfo?.themeMode) === 'dark'
 
   const reduceMotion = useReducedMotion()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -200,12 +201,13 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
         {menuOpen && (
           <motion.div
             className="z-10 grid gap-y-3"
-            initial={{ opacity: 0, y: 12 }}
+            initial={reduceMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
-            transition={{ duration: 0.1 }}
+            transition={{ duration: reduceMotion ? 0 : 0.1 }}
           >
             <Button
+              aria-label={isDarkMode ? 'Use light theme' : 'Use dark theme'}
               onClick={handleSwitchTheme}
               variant="outline"
               className="relative size-12 overflow-hidden rounded-full p-0 shadow dark:border-slate-600"
@@ -223,6 +225,7 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
             </Button>
 
             <Button
+              aria-label="Open settings"
               onClick={handleOpenOptionsPage}
               variant="outline"
               className="size-12 rounded-full p-0 dark:bg-background shadow dark:text-foreground dark:border-slate-600 dark:hover:bg-accent"
@@ -230,6 +233,7 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
               <SettingsIcon className="size-5" />
             </Button>
             <Button
+              aria-label="Drag GhostChat"
               onMouseDown={handleHandMouseDown}
               variant="outline"
               className="size-12 cursor-grab dark:bg-background rounded-full p-0 dark:text-foreground shadow dark:border-slate-600 dark:hover:bg-accent"
@@ -248,7 +252,12 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
         onClick={handleIconClick}
         onDragStart={(e) => e.preventDefault()}
         onContextMenu={handleToggleMenu}
-        className="relative z-20 size-14 rounded-full p-0 text-xs shadow-lg shadow-slate-500/50 overflow-visible after:absolute after:-inset-[1px] after:z-10 after:animate-[shimmer_2s_linear_infinite] after:rounded-full after:bg-[conic-gradient(from_var(--shimmer-angle),#ff0040_0%,#ff7a00_12.5%,#ffe600_25%,#28ff7a_37.5%,#00d4ff_50%,#2f6bff_62.5%,#9b4dff_75%,#ff2fd6_87.5%,#ff0040_100%)]"
+        onKeyDown={(event) => {
+          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+          event.preventDefault()
+          setMenuOpen((open) => !open)
+        }}
+        className="relative z-20 size-14 rounded-full p-0 text-xs shadow-lg shadow-slate-500/50 overflow-visible after:absolute after:-inset-[1px] after:z-10 motion-safe:after:animate-[shimmer_2s_linear_infinite] after:rounded-full after:bg-[conic-gradient(from_var(--shimmer-angle),#ff0040_0%,#ff7a00_12.5%,#ffe600_25%,#28ff7a_37.5%,#00d4ff_50%,#2f6bff_62.5%,#9b4dff_75%,#ff2fd6_87.5%,#ff0040_100%)]"
       >
         <AnimatePresence>
           {hasUnreadQuery && (
@@ -256,15 +265,18 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.1 }}
+              transition={{ duration: reduceMotion ? 0 : 0.1 }}
               className="absolute -right-2 -top-2 z-30 flex size-7 items-center justify-center"
             >
               <span
-                className={cn('absolute inline-flex size-full animate-ping rounded-full opacity-80', 'bg-lime-300')}
+                className={cn(
+                  'absolute inline-flex size-full motion-safe:animate-ping rounded-full opacity-80',
+                  'bg-lime-300'
+                )}
               ></span>
               <motion.span
-                animate={{ scale: [1, 1.18, 1] }}
-                transition={{ duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
+                animate={{ scale: reduceMotion ? 1 : [1, 1.18, 1] }}
+                transition={reduceMotion ? { duration: 0 } : { duration: 1.05, repeat: Infinity, ease: 'easeInOut' }}
                 className={cn(
                   'relative inline-flex size-4 rounded-full',
                   'bg-lime-400 shadow-[0_0_12px_rgba(132,204,22,0.95)]'

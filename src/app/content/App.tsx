@@ -1,6 +1,6 @@
 import '@webcomponents/custom-elements'
 import Header from '@/app/content/views/header'
-import Footer from '@/app/content/views/footer'
+import Footer, { type RoomDraft } from '@/app/content/views/footer'
 import Main from '@/app/content/views/main'
 import AppButton from '@/app/content/views/app-button'
 import AppMain from '@/app/content/views/app-main'
@@ -15,7 +15,9 @@ import { Toaster } from 'sonner'
 import DanmakuContainer from './components/danmaku-container'
 import DanmakuDomain from '@/domain/Danmaku'
 import AppStatusDomain from '@/domain/AppStatus'
-import { checkDarkMode, cn } from '@/utils'
+import { cn } from '@/utils'
+import { parseRoomId } from '@/utils/roomRouting'
+import useExtensionTheme from '@/hooks/useExtensionTheme'
 import VirtualRoomDomain from '@/domain/VirtualRoom'
 import useAwayDetection from '@/hooks/useAwayDetection'
 import type { MainTab } from '@/app/content/views/main'
@@ -44,16 +46,21 @@ export default function App() {
   const messageListLoadFinished = useRemeshQuery(messageListDomain.query.LoadIsFinishedQuery())
   const localHistoryStatus = useRemeshQuery(messageListDomain.query.LoadStatusQuery())
   const globalHistoryStatus = useRemeshQuery(virtualRoomDomain.query.HistoryLoadStatusQuery())
-  const historyUnavailable = localHistoryStatus === Status.Failed || globalHistoryStatus === Status.Failed
+  const scope = useRemeshQuery(chatRoomDomain.query.RoomScopeQuery())
+  const localRoomId = useRemeshQuery(chatRoomDomain.query.ActiveLocalRoomIdQuery())
+  const historyStatus = scope === 'global' ? globalHistoryStatus : localHistoryStatus
+  const historyNotice =
+    historyStatus === Status.Failed
+      ? 'Chat history unavailable. Reload this page to retry.'
+      : historyStatus === Status.Finished
+        ? undefined
+        : 'Loading chat history…'
   const userInfoLoadFinished = useRemeshQuery(userInfoDomain.query.UserInfoLoadIsFinishedQuery())
   const appStatusDomain = useRemeshDomain(AppStatusDomain())
   const appStatusLoadIsFinished = useRemeshQuery(appStatusDomain.query.StatusLoadIsFinishedQuery())
-  const chatRoomJoinIsFinished = useRemeshQuery(chatRoomDomain.query.JoinIsFinishedQuery())
-  const virtualRoomJoinIsFinished = useRemeshQuery(virtualRoomDomain.query.JoinIsFinishedQuery())
 
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
   const notUserInfo = userInfoLoadFinished && !userInfoSetFinished
-  const leaderboardEnabled = userInfoSetFinished && chatRoomJoinIsFinished && virtualRoomJoinIsFinished
   const joinRequestedRef = useRef({ chat: false, virtual: false })
 
   const joinRoom = useCallback(() => {
@@ -104,8 +111,17 @@ export default function App() {
     }
   }, [joinRoom, leaveRoom, messageListLoadFinished, userInfoSetFinished])
 
-  const themeMode =
-    userInfo?.themeMode === 'system' ? (checkDarkMode() ? 'dark' : 'light') : (userInfo?.themeMode ?? 'light')
+  const themeMode = useExtensionTheme(userInfo?.themeMode)
+  const roomKey = scope === 'global' ? 'global' : localRoomId
+  const localRoom = parseRoomId(localRoomId)
+  const target =
+    scope === 'global' ? 'Global lobby' : localRoom?.type === 'domain' ? localRoom.hostname : window.location.hostname
+  const drafts = useRef(new Map<string, RoomDraft>())
+  let draft = drafts.current.get(roomKey)
+  if (!draft) {
+    draft = { text: '', mentions: new Map(), images: new Map() }
+    drafts.current.set(roomKey, draft)
+  }
 
   const danmakuContainerRef = useRef<HTMLDivElement>(null)
 
@@ -117,16 +133,20 @@ export default function App() {
       {appStatusLoadIsFinished && (
         <>
           <AppMain>
-            <Header />
-            <div
-              role="status"
-              className={historyUnavailable ? 'px-3 py-1 text-xs text-slate-600 dark:text-slate-200' : 'sr-only'}
-            >
-              {historyUnavailable ? 'Chat history unavailable. Reload this page to retry.' : ''}
-            </div>
-            <Main activeTab={activeTab} onTabChange={setActiveTab} leaderboardEnabled={leaderboardEnabled} />
-            {activeTab === 'chat' && <Footer />}
-            {notUserInfo && <Setup></Setup>}
+            {notUserInfo ? (
+              <Setup hostname={window.location.hostname} />
+            ) : userInfoLoadFinished ? (
+              <>
+                <Header />
+                <Main activeTab={activeTab} onTabChange={setActiveTab} historyStatus={historyNotice}>
+                  <Footer key={`composer:${roomKey}`} draft={draft} target={target} />
+                </Main>
+              </>
+            ) : (
+              <p role="status" className="m-4 text-sm">
+                Loading GhostChat…
+              </p>
+            )}
             <Toaster
               richColors
               theme={themeMode}

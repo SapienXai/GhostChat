@@ -44,13 +44,13 @@ async function openFirefox(label) {
     })
   await fixture.page.goto(`https://${domain}/`)
   await fixture.page.getByRole('button', { name: 'Open GhostChat' }).click({ timeout: 10_000 })
-  await expect(fixture.page.getByRole('button', { name: /^(?:Site signals|Signals \d+\/100)$/i })).toBeVisible()
-  if (messaging) {
-    await expect(fixture.page.getByRole('button', { name: 'Start chatting' })).toBeVisible()
-    await expect(fixture.page.locator('ghost-chat img[alt="avatar"]').first()).toBeVisible()
-    await fixture.page.getByRole('button', { name: 'Start chatting' }).click()
-    await expect(fixture.page.getByRole('button', { name: 'Start chatting' })).toHaveCount(0)
-  }
+  const joinButton = fixture.page.getByRole('button', { name: 'Join Local chat' })
+  await expect(joinButton).toBeVisible()
+  await expect(fixture.page.getByLabel('Display name')).not.toHaveValue('')
+  await joinButton.click()
+  await expect(joinButton).toHaveCount(0)
+  await expect(fixture.page.getByRole('button', { name: 'Site signals' })).toBeVisible()
+  await expect(fixture.page.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute('aria-selected', 'true')
   return fixture
 }
 
@@ -67,16 +67,17 @@ try {
   console.log(`Firefox ${a.context.browser()?.version() ?? ''}: GhostChat ${version} ZIP installed and opened`)
   if (messaging) {
     const b = await openFirefox('b')
-    await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     await exchange(a, b, 'Firefox local certification message')
     for (const peer of [a, b]) {
       await peer.page.getByRole('switch', { name: /local and global/i }).click()
-      await peer.page.getByRole('button', { name: /online/i }).focus()
+      await peer.page.getByRole('button', { name: /^\d+ (?:person|people) here$/ }).click()
       await expect(peer.page.getByText('Simulated bots', { exact: true })).toBeVisible()
       await expect(peer.page.getByText('Simulated AI', { exact: true })).toBeVisible()
+      await peer.page.keyboard.press('Escape')
       await peer.page.locator('ghost-chat textarea').focus()
     }
-    await expect(b.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await expect(b.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     await exchange(b, a, 'Firefox global certification message')
     await a.page.reload()
     const launcher = a.page.getByRole('button', { name: /^(?:Open|Close) GhostChat$/ })
@@ -85,7 +86,7 @@ try {
     await expect(
       a.page.locator('[data-message-id]').getByText('Firefox local certification message', { exact: true })
     ).toHaveCount(1)
-    await expect(a.page.getByText('P2P Ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     console.log(
       'Firefox setup, Local and Global messaging, acknowledgements, simulated presence, reload history and rejoin passed.'
     )

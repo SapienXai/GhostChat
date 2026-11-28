@@ -13,16 +13,16 @@ export interface PromptItemProps {
 const PromptItem: FC<PromptItemProps> = ({ data, className }) => {
   const displayName = typeof data.username === 'string' && data.username.trim().length > 0 ? data.username : 'Unknown'
   return (
-    <div className={cn('flex justify-center px-4 py-1.5', className)}>
+    <div className={cn('flex justify-center px-3 py-1', className)}>
       <Badge
         variant="secondary"
-        className="gap-x-2 rounded-full border border-white/45 bg-white/70 px-2.5 py-1 font-medium text-slate-500 backdrop-blur-md dark:border-white/10 dark:bg-slate-800/65 dark:text-slate-300"
+        className="max-w-full gap-x-1.5 whitespace-normal rounded-md bg-transparent px-2 py-1 text-[11px] font-normal text-slate-600 dark:text-slate-300"
       >
-        <Avatar className="size-4">
+        <Avatar className="size-4 shrink-0">
           <AvatarImage src={data.userAvatar} className="size-full" alt="avatar" />
           <AvatarFallback>{displayName.at(0) ?? '?'}</AvatarFallback>
         </Avatar>
-        {data.body}
+        <span className="min-w-0 break-words">{data.body}</span>
       </Badge>
     </div>
   )

@@ -11,6 +11,7 @@ export interface LikeButtonIconProps {
 export const LikeButtonIcon: FC<LikeButtonIconProps> = ({ children }) => children
 
 export interface LikeButtonProps {
+  label: string
   count: number
   checked: boolean
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void
@@ -20,6 +21,7 @@ export interface LikeButtonProps {
 
 const LikeButton: FC<LikeButtonProps> & { Icon: FC<LikeButtonIconProps> } = ({
   checked,
+  label,
   count,
   onClick,
   onChange,
@@ -32,7 +34,10 @@ const LikeButton: FC<LikeButtonProps> & { Icon: FC<LikeButtonIconProps> } = ({
 
   return (
     <Button
+      type="button"
       onClick={handleClick}
+      aria-label={count ? `${label} (${count})` : label}
+      aria-pressed={checked}
       variant="secondary"
       className={cn(
         'grid select-none items-center overflow-hidden rounded-full border border-white/40 bg-white/70 leading-none shadow-sm transition-all hover:bg-white/85 dark:border-white/10 dark:bg-slate-800/70 dark:hover:bg-slate-700/80',

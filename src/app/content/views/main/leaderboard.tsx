@@ -1,9 +1,7 @@
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { SiteStats } from '@/domain/VirtualRoom'
-import { cn } from '@/utils'
-import { DollarSignIcon, ExternalLinkIcon, FlameIcon, MessageCircleIcon, TimerIcon, UsersIcon } from 'lucide-react'
+import { ArrowUpRightIcon } from 'lucide-react'
 import { type FC, useMemo } from 'react'
 import seedDomains from '@/data/seedDomains.json'
 import type { SeedDomain } from './suggested-rooms'
@@ -68,16 +66,6 @@ const getTierLabel = (tier: ProjectTier) =>
     'blue-chip': 'Blue Chip',
     established: 'Established',
     rising: 'Rising'
-  })[tier]
-
-const getTierChipClassName = (tier: ProjectTier) =>
-  ({
-    'blue-chip':
-      'border-blue-200 bg-blue-50/80 text-blue-700 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300',
-    established:
-      'border-slate-200 bg-slate-100/80 text-slate-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300',
-    rising:
-      'border-emerald-200 bg-emerald-50/80 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
   })[tier]
 
 const resolveChainLabel = (seed: SeedDomain) => {
@@ -200,135 +188,65 @@ const Leaderboard: FC<LeaderboardProps> = ({ siteStats, mode }) => {
   }, [mode, siteStats])
 
   return (
-    <ScrollArea className="h-full min-h-0 overflow-hidden rounded-2xl border border-white/40 bg-white/45 shadow-inner backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/40">
-      <div className="space-y-2 p-2 pb-4">
-        <div className="rounded-lg border border-slate-200 bg-white/90 p-2.5 dark:border-white/10 dark:bg-slate-800/55 dark:backdrop-blur-md">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-            <FlameIcon size={13} className="text-orange-500" />
-            <span>{mode === 'trending' ? 'Global Trending Projects' : 'New & Rising Projects'}</span>
-          </div>
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-            {mode === 'trending'
-              ? 'Ranked with real seed metrics and live GhostChat activity.'
-              : 'Momentum score favors live activity + underdog projects with real metrics.'}
-          </p>
-        </div>
-
-        {projects.map((project, index) => {
-          const score = mode === 'trending' ? project.trendScore : project.risingScore
-
-          return (
-            <div
-              key={project.id}
-              className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-colors hover:border-slate-300 dark:border-white/10 dark:bg-slate-800/55 dark:backdrop-blur-md dark:hover:border-white/20 dark:hover:bg-slate-800/70"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={cn(
-                        'inline-flex min-w-6 items-center justify-center rounded-md px-1.5 py-0.5 text-xs font-semibold',
-                        index < 3
-                          ? 'bg-orange-100 text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'
-                          : 'bg-slate-100 text-slate-600 dark:bg-slate-700/80 dark:text-slate-300'
-                      )}
-                    >
-                      #{index + 1}
-                    </span>
-                    <a
-                      href={project.origin}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="line-clamp-1 text-sm font-semibold text-slate-700 hover:underline dark:text-slate-100"
-                    >
-                      {project.name}
-                    </a>
-                  </div>
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="px-4 py-3">
+        <h2 className="text-sm font-semibold">
+          {mode === 'trending' ? 'Global Trending Projects' : 'New & Rising Projects'}
+        </h2>
+        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+          Uses shared room activity and a curated project snapshot. TVL is from the snapshot.
+        </p>
+        <ol className="mt-2 divide-y divide-slate-200 dark:divide-slate-800">
+          {projects.map((project, index) => (
+            <li key={project.id} className="py-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="w-5 shrink-0 text-right text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                  {index + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold" title={project.name}>
+                    {project.name}
+                  </p>
+                  <p className="truncate text-xs text-slate-600 dark:text-slate-300">{project.hostname}</p>
+                </div>
+                <Button asChild size="xs" variant="ghost">
                   <a
                     href={project.origin}
                     target="_blank"
-                    rel="noreferrer"
-                    className="mt-0.5 block text-2xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
+                    rel="noopener noreferrer"
+                    aria-label={`Visit ${project.name} in a new tab`}
                   >
-                    {project.hostname}
+                    Visit <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />
                   </a>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Badge variant="secondary" className="text-2xs">
-                    Score {score}
-                  </Badge>
-                  <Button
-                    asChild
-                    size="xs"
-                    variant="outline"
-                    className="h-6 gap-1 rounded-md px-2 text-2xs text-slate-600 dark:text-slate-200"
-                  >
-                    <a href={project.origin} target="_blank" rel="noreferrer">
-                      Open
-                      <ExternalLinkIcon size={10} />
-                    </a>
-                  </Button>
-                </div>
+                </Button>
               </div>
-
-              <div className="mt-2 flex flex-wrap gap-1">
-                <Badge variant="outline" className={cn('text-2xs', getTierChipClassName(project.tier))}>
-                  {getTierLabel(project.tier)}
-                </Badge>
-                <Badge variant="outline" className="text-2xs">
-                  {project.categoryLabel}
-                </Badge>
-                <Badge variant="outline" className="text-2xs">
-                  {project.chainLabel}
-                </Badge>
-                <Badge variant="outline" className="text-2xs">
-                  {project.sourceLabel}
-                </Badge>
-              </div>
-
-              <div className="mt-3 grid grid-cols-2 gap-2 text-2xs text-slate-500 sm:grid-cols-4 dark:text-slate-400">
-                <div className="rounded-md bg-slate-100 px-2 py-1.5 dark:bg-slate-700/65">
-                  <div className="mb-0.5 flex items-center gap-1">
-                    <UsersIcon size={10} />
-                    <span>Active</span>
-                  </div>
-                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-100">{project.activeUsers}</div>
-                </div>
-                <div className="rounded-md bg-slate-100 px-2 py-1.5 dark:bg-slate-700/65">
-                  <div className="mb-0.5 flex items-center gap-1">
-                    <MessageCircleIcon size={10} />
-                    <span>24h Msg</span>
-                  </div>
-                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-100">{project.messages24h}</div>
-                </div>
-                <div className="rounded-md bg-slate-100 px-2 py-1.5 dark:bg-slate-700/65">
-                  <div className="mb-0.5 flex items-center gap-1">
-                    <DollarSignIcon size={10} />
-                    <span>TVL</span>
-                  </div>
-                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-100">
-                    {formatUsdCompact(project.tvlUsd)}
-                  </div>
-                </div>
-                <div className="rounded-md bg-slate-100 px-2 py-1.5 dark:bg-slate-700/65">
-                  <div className="mb-0.5 flex items-center gap-1">
-                    <TimerIcon size={10} />
-                    <span>Last</span>
-                  </div>
-                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-100">
-                    {getRelativeLastActive(project.lastActivityAt)}
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-2 text-[10px] text-slate-500 dark:text-slate-400">
-                {typeof project.sourceRank === 'number' && Number.isFinite(project.sourceRank)
-                  ? `Seed rank #${project.sourceRank}`
-                  : 'Seed rank unavailable'}
-              </div>
-            </div>
-          )
-        })}
+              <details className="ml-7 mt-1 text-xs text-slate-600 dark:text-slate-300">
+                <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-sky-700 dark:focus-visible:outline-sky-300">
+                  {project.activeUsers
+                    ? `${project.activeUsers} active · ${getRelativeLastActive(project.lastActivityAt)}`
+                    : 'Project details'}
+                </summary>
+                <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
+                  <dt>Project</dt>
+                  <dd>
+                    {getTierLabel(project.tier)} · {project.categoryLabel} · {project.chainLabel}
+                  </dd>
+                  <dt>Snapshot</dt>
+                  <dd>
+                    {project.sourceLabel}
+                    {project.sourceRank ? ` · Rank ${project.sourceRank}` : ''} · TVL {formatUsdCompact(project.tvlUsd)}
+                  </dd>
+                  <dt>Room activity</dt>
+                  <dd>
+                    {project.activeUsers || project.messages24h
+                      ? `${project.activeUsers} active · ${project.messages24h} messages in 24h`
+                      : 'No shared activity'}
+                  </dd>
+                </dl>
+              </details>
+            </li>
+          ))}
+        </ol>
       </div>
     </ScrollArea>
   )

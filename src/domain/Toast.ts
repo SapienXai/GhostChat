@@ -12,17 +12,6 @@ const ToastDomain = Remesh.domain({
     const toastModule = ToastModule(domain)
 
     domain.effect({
-      name: 'Toast.OnRoomSelfJoinRoomEffect',
-      impl: ({ fromEvent }) => {
-        const onRoomJoin$ = fromEvent(chatRoomDomain.event.SelfJoinRoomEvent).pipe(
-          map(() => toastModule.command.LoadingCommand({ message: 'Connected to the chat.', duration: 3000 }))
-        )
-
-        return onRoomJoin$
-      }
-    })
-
-    domain.effect({
       name: 'Toast.OnRoomErrorEffect',
       impl: ({ fromEvent }) => {
         const onRoomError$ = merge(

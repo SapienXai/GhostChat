@@ -1,5 +1,4 @@
 import type { Ref } from 'react'
-import React from 'react'
 import { type ChangeEvent } from 'react'
 import { ImagePlusIcon } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -51,11 +50,20 @@ const AvatarSelect = ({
     }
   }
   return (
-    <Label className="contents">
+    <Label className="relative block w-fit">
+      <input
+        ref={ref}
+        aria-label="Upload avatar"
+        className="peer sr-only"
+        disabled={disabled}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleChange}
+      />
+
       <Avatar
-        tabIndex={disabled ? -1 : 1}
         className={cn(
-          'group h-24 w-24 cursor-pointer border-4 border-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          'group h-24 w-24 cursor-pointer border-4 border-white transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-background',
           {
             'cursor-not-allowed': disabled,
             'opacity-50': disabled
@@ -82,14 +90,6 @@ const AvatarSelect = ({
           </div>
         )}
       </Avatar>
-      <input
-        ref={ref}
-        hidden
-        disabled={disabled}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        onChange={handleChange}
-      />
     </Label>
   )
 }

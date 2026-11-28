@@ -1164,11 +1164,13 @@ test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
     const local = `Mixed Local ${site}`
     const response = `Mixed reply ${site}`
     const global = `Mixed Global ${site}`
+    const globalReply = `Mixed Global response ${site}`
     await exchange(a.page, b.page, local)
     await exchange(b.page, a.page, response)
     await Promise.all([scope(a.page).press('Space'), scope(b.page).press('Space')])
     await Promise.all([ready(a.page), ready(b.page)])
     await exchange(b.page, a.page, global)
+    await exchange(a.page, b.page, globalReply)
     await a.close()
     a = undefined
     await rm(aPackage, { recursive: true })
@@ -1183,6 +1185,7 @@ test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
     await copy(a.page, response)
     await scope(a.page).press('Space')
     await copy(a.page, global)
+    await copy(a.page, globalReply)
     await ready(a.page)
     const next = `After same-ID upgrade ${site}`
     await exchange(a.page, b.page, next)

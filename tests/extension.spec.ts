@@ -727,9 +727,17 @@ test('bounded relay-only WebRTC with isolated TURN', async () => {
         if (impairment) {
           const elapsedMs = Math.round(performance.now() - started)
           const status = async () => {
-            for (const label of ['Received by a peer', 'Delivery unconfirmed', 'Local only', 'Sending…']) {
+            if (await peerAcknowledgement(sent).isVisible()) return 'Received by a peer'
+            for (const label of ['Delivery unconfirmed', 'Local only']) {
               if (await sent.getByText(label, { exact: true }).isVisible()) return label
             }
+            if (
+              await sent
+                .getByRole('img', { name: 'Sending…', exact: true })
+                .or(sent.getByText('Sending…', { exact: true }))
+                .isVisible()
+            )
+              return 'Sending…'
             return 'No send status'
           }
           const atDeadline = await status()
@@ -2240,12 +2248,11 @@ test('100 scope switches and repeated reconnects release obsolete room resources
       await sendText(a.page, payload)
       await expect(b.page.locator('[data-message-id]').getByText(payload, { exact: true })).toHaveCount(1)
       await expect(
-        a.page
-          .locator('[data-message-id]')
-          .filter({
+        peerAcknowledgement(
+          a.page.locator('[data-message-id]').filter({
             has: a.page.getByText(payload, { exact: true })
           })
-          .getByText('Received by a peer', { exact: true })
+        )
       ).toBeVisible()
     }
     await ready()

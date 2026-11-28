@@ -12,12 +12,14 @@ The published 0.6.4 Chrome ZIP and the exact 0.7.0 candidate passed three indepe
 
    > GhostChat 0.7.0 changes how browsers connect. Update together with the people you chat with. After updating, reopen the sites where you used GhostChat so it can import their existing history.
 
-4. Expand only after the cohort confirms stable connections and retained data. Coordinate the Chrome, Edge and Firefox rollout windows and verify the installed version in each channel. Update public metadata and production artifacts as documented in the [release checklist](./RELEASE_CHECKLIST.md).
+4. Expand only after the cohort confirms stable connections and retained data. Coordinate the Chrome, Edge and Firefox rollout windows and verify the installed version in each channel. Verify all new GitHub ZIPs before advancing public metadata, then update GitHub Latest as documented in the [release checklist](./RELEASE_CHECKLIST.md).
 
 ## Hold and rollback
 
 Pause wider rollout if upgraded profiles cannot read prior history, confirmed messages disappear after restart, cross-network connectivity regresses, or same-version peers cannot reconnect. Capture the installed versions, artifact hashes, exact setup, and timestamps with redacted diagnostics.
 
-For unpacked acceptance, retain the original path and browser profile and reload the 0.6.4 package. Avoid uninstalling the extension or clearing site and extension storage. A signed release rollback depends on what the browser and store accept. Use an approved replacement build if that channel rejects a version downgrade.
+To stop the public announcement, restore 0.6.4 as GitHub Latest and revert the metadata-only commit. Verify the previous downloads continue to work. This changes update discovery while leaving installed versions in place.
+
+For an unpacked rollback, retain the original path, extension identity and browser profile and reload the verified 0.6.4 package. Keep site and extension storage, and expect 0.6.4 and 0.7.0 peers to remain in separate rooms. Signed-store recovery follows the [rules for the installed channel](./RELEASE_CHECKLIST.md#distribution-and-rollback) and requires separate verification.
 
 0.6.4 reads the previous page-origin history. 0.7.0 imports a copy into extension-owned IndexedDB and leaves legacy keys intact. Messages and reactions written only by 0.7.0 will be absent while running 0.6.4. Retain the browser profile to preserve the v2 database for a later 0.7.0 installation under the same extension ID. Legacy chat partners remain on their own rooms throughout the transition.

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import Link from '@/components/link'
 import { version } from '@/../package.json'
-import browser from 'webextension-polyfill'
+import { browser } from 'wxt/browser'
 
 const compareSemver = (a: string, b: string) => {
   const aParts = a.split('.').map((item) => Number.parseInt(item, 10) || 0)

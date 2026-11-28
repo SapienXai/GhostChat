@@ -1,14 +1,14 @@
+import type { Delivery } from './impls/RoomTransport'
 import { Remesh } from 'remesh'
 import { ListModule } from 'remesh/modules/list'
 import { IndexDBStorageExtern } from '@/domain/externs/Storage'
 import StorageEffect from '@/domain/modules/StorageEffect'
-import StatusModule from './modules/Status'
+import StatusModule, { Status } from './modules/Status'
 import { MESSAGE_LIST_STORAGE_KEY } from '@/constants/config'
 
-export enum MessageType {
-  Normal = 'normal',
-  Prompt = 'prompt'
-}
+import { MessageType } from './protocol/messageType'
+
+export { MessageType }
 
 export interface MessageUser {
   userId: string
@@ -36,6 +36,7 @@ export interface NormalMessage extends MessageUser {
   type: MessageType.Normal
   id: string
   peerId?: string
+  delivery?: Delivery
   roomScope?: 'local' | 'global'
   localRoomId?: string
   body: string
@@ -99,7 +100,8 @@ const MessageListDomain = Remesh.domain({
 
     const CreateItemCommand = domain.command({
       name: 'MessageList.CreateItemCommand',
-      impl: (_, message: Message) => {
+      impl: ({ get }, message: Message) => {
+        if (get(HasItemQuery(message.id))) return null
         return [
           MessageListModule.command.AddItemCommand(message),
           CreateItemEvent(message),
@@ -202,16 +204,34 @@ const MessageListDomain = Remesh.domain({
       }
     })
 
+    const MergeStoredListCommand = domain.command({
+      name: 'MessageList.MergeStoredListCommand',
+      impl: ({ get }, items: Message[]) => {
+        const current = get(ListQuery())
+        const known = new Set(current.map((item) => item.id))
+        const missing = items.filter((item) => !known.has(item.id))
+        return missing.length ? SyncToStateCommand([...current, ...missing]) : null
+      }
+    })
+
     storageEffect
       .set(SyncToStorageEvent)
-      .get<Message[]>((value) => [SyncToStateCommand(value ?? []), LoadStatusModule.command.SetFinishedCommand()])
+      .get<Message[]>(
+        (value) => [SyncToStateCommand(value ?? []), LoadStatusModule.command.SetFinishedCommand()],
+        () => LoadStatusModule.command.UpdateStatusCommand(Status.Failed)
+      )
+      .watch<Message[]>((value) => [
+        value?.length ? MergeStoredListCommand(value) : null,
+        LoadStatusModule.command.SetFinishedCommand()
+      ])
 
     return {
       query: {
         HasItemQuery,
         ItemQuery,
         ListQuery,
-        LoadIsFinishedQuery
+        LoadIsFinishedQuery,
+        LoadStatusQuery: LoadStatusModule.query.StatusQuery
       },
       command: {
         CreateItemCommand,

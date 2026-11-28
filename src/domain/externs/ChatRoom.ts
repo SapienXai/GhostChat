@@ -1,4 +1,5 @@
 import { Remesh } from 'remesh'
+import type { Delivery, DeliveryUpdate, RoomStatus, Unsubscribe } from '../impls/RoomTransport'
 import type { RoomMessage } from '../ChatRoom'
 
 export type RoomScope = 'local' | 'global'
@@ -7,16 +8,18 @@ export interface ChatRoom {
   readonly peerId: string
   readonly roomId: string
   readonly scope: RoomScope
-  joinRoom: () => ChatRoom
-  setLocalRoomId: (roomId: string) => ChatRoom
-  setScope: (scope: RoomScope) => ChatRoom
-  onReady: (callback: (roomId: string) => void) => ChatRoom
-  sendMessage: (message: RoomMessage, id?: string | string[]) => ChatRoom
-  onMessage: (callback: (message: RoomMessage) => void) => ChatRoom
-  leaveRoom: () => ChatRoom
-  onJoinRoom: (callback: (id: string) => void) => ChatRoom
-  onLeaveRoom: (callback: (id: string) => void) => ChatRoom
-  onError: (callback: (error: Error) => void) => ChatRoom
+  joinRoom: () => void
+  setLocalRoomId: (roomId: string) => void
+  setScope: (scope: RoomScope) => void
+  onStatus: (callback: (status: RoomStatus) => void) => Unsubscribe
+  onReady: (callback: (roomId: string) => void) => Unsubscribe
+  sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean) => Delivery
+  onDelivery: (callback: (update: DeliveryUpdate) => void) => Unsubscribe
+  onMessage: (callback: (message: RoomMessage) => void) => Unsubscribe
+  leaveRoom: () => void
+  onJoinRoom: (callback: (id: string) => void) => Unsubscribe
+  onLeaveRoom: (callback: (id: string) => void) => Unsubscribe
+  onError: (callback: (error: Error) => void) => Unsubscribe
 }
 
 export const ChatRoomExtern = Remesh.extern<ChatRoom>({
@@ -33,11 +36,15 @@ export const ChatRoomExtern = Remesh.extern<ChatRoom>({
     setScope: () => {
       throw new Error('"setScope" not implemented.')
     },
+    onStatus: () => () => {},
     onReady: () => {
       throw new Error('"onReady" not implemented.')
     },
     sendMessage: () => {
       throw new Error('"sendMessage" not implemented.')
+    },
+    onDelivery: () => {
+      throw new Error('onDelivery not implemented.')
     },
     onMessage: () => {
       throw new Error('"onMessage" not implemented.')

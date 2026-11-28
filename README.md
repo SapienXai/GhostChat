@@ -5,10 +5,11 @@ It is focused on Web3 browsing contexts, peer presence, and lightweight site ris
 
 ## What It Does
 
-- Site-level chat widget injected into pages
+- Floating widget with domain rooms and an explicit Global chat
 - Real-time peer chat with reactions (like/dislike), mentions, typing and away states
-- "Trending" and "New & Rising" leaderboard views (site/user activity snapshots)
-- Risk score panel for the current site (URL, hostname, protocol, known-domain heuristics)
+- Trending, New & Rising, suggested and active rooms, and the Ghost Town starters
+- Human presence and separately labeled simulated bots and AI
+- Local Web3 and wallet context with an explainable site-risk signals panel
 - Danmaku (scrolling message overlay) toggle
 - Browser notifications for new messages (configurable)
 - Profile/settings page (username, avatar, theme, notification preferences)
@@ -20,19 +21,19 @@ It is focused on Web3 browsing contexts, peer presence, and lightweight site ris
 - Remesh + remesh-react (state/domain architecture)
 - Tailwind CSS v4 + shadcn/ui (Radix-based UI)
 - `@rtco/client` peer communication layer
-- `idb-keyval` + browser storage (`storage.sync`) for persistence
+- Extension-owned IndexedDB and browser storage for persistence
 
 ## Requirements
 
-- Node.js `>= 20.0.0`
-- pnpm (recommended)
+- Node.js as pinned in `.nvmrc`
+- pnpm as pinned in `package.json`
 
 ## Local Development
 
 ```bash
 git clone https://github.com/SapienXai/GhostChat.git
 cd GhostChat
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
@@ -58,7 +59,9 @@ pnpm build:firefox
 pnpm pack           # Zip packages for distribution
 pnpm pack:chrome
 pnpm pack:firefox
-pnpm lint           # ESLint --fix --cache
+pnpm lint           # Non-mutating ESLint
+pnpm test           # Unit and integration tests
+pnpm test:e2e       # Packaged Chromium + real WebRTC with controlled signaling
 pnpm check          # TypeScript check (tsc --noEmit)
 pnpm clear          # Remove .output
 ```
@@ -86,7 +89,7 @@ src/
 
 - UI runs from content script and renders inside a shadow-root mount.
 - Domain state is managed via Remesh modules/domains.
-- Message and app state are persisted with IndexedDB/local storage + browser sync storage (where applicable).
+- The background owns origin-scoped history. Extension storage owns widget settings and profile preferences.
 - Peer/session events are coordinated through room abstractions in `src/domain/impls`.
 
 ## Browser Permissions
@@ -96,6 +99,15 @@ Configured permissions in manifest:
 - `storage`
 - `notifications`
 - `tabs`
+
+## Engineering references
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Network protocol](docs/NETWORK_PROTOCOL.md)
+- [Privacy and security](docs/PRIVACY_SECURITY.md)
+- [Storage migration](docs/STORAGE_MIGRATIONS.md)
+- [Testing and candidate installation](docs/TESTING.md)
+- [0.7.0 engineering report](docs/FOUNDATION_0.7.0_REPORT.md)
 
 ## Contributing
 

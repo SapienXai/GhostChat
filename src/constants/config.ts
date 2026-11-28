@@ -1,4 +1,3 @@
-import { version } from '@/../package.json'
 // https://www.webfx.com/tools/emoji-cheat-sheet/
 
 export const EMOJI_LIST = [
@@ -187,7 +186,7 @@ export const BREAKPOINTS = {
 export const MESSAGE_MAX_LENGTH = 500 as const
 export const ENABLE_GHOST_TOWN_CTA = true as const
 
-export const STORAGE_NAME = `GHOST_CHAT_${version}` as const
+export const STORAGE_NAME = 'GHOST_CHAT' as const
 
 export const USER_INFO_STORAGE_KEY = 'GHOST_CHAT_USER_INFO' as const
 
@@ -210,6 +209,6 @@ export const SYNC_HISTORY_MAX_DAYS = 90 as const
  */
 export const WEB_RTC_MAX_MESSAGE_SIZE = 262144 as const
 
-export const VIRTUAL_ROOM_ID = 'GHOST_CHAT_VIRTUAL_ROOM' as const
+export const VIRTUAL_ROOM_ID = 'GHOST_CHAT_VIRTUAL_ROOM_V2' as const
 
 export const GLOBAL_CHAT_ROOM_ID = 'GHOST_CHAT_GLOBAL_ROOM' as const

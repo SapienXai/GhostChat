@@ -1,6 +1,6 @@
 import { type ReactNode, type FC, useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react'
 import useResizable from '@/hooks/useResizable'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence } from 'motion/react'
 import AppStatusDomain from '@/domain/AppStatus'
 import { useRemeshDomain, useRemeshQuery } from 'remesh-react'
 import { cn } from '@/utils'
@@ -141,12 +141,12 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
           onAnimationStart={() => setAnimationComplete(false)}
           onWheelCapture={handleWheelCapture}
           style={{
-            width: `${size}px`,
-            left: `${x}px`,
+            width: `min(${size}px, calc(100vw - 16px))`,
+            left: width < 450 ? (isOnRightSide ? 'calc(100vw - 8px)' : '8px') : `${x}px`,
             bottom: `calc(100vh - ${y}px + 22px)`
           }}
           className={cn(
-            `fixed inset-y-10 right-10 z-infinity mb-0 mt-auto box-border grid max-h-[min(calc(100vh_-60px),_1000px)] min-h-[375px] grid-flow-col grid-rows-[auto_1fr_auto] overflow-hidden rounded-2xl border border-slate-200/90 bg-[#dbe3ea] font-sans shadow-[0_24px_90px_-38px_rgba(15,23,42,0.9)] dark:border-slate-600/90 dark:bg-gradient-to-br dark:from-[#0d1422] dark:via-[#111a2a] dark:to-[#172235]`,
+            `fixed inset-y-10 right-10 z-infinity mb-0 mt-auto box-border grid max-h-[min(calc(100vh_-60px),_1000px)] min-h-[min(375px,calc(100vh_-60px))] grid-flow-col grid-cols-1 grid-rows-[auto_1fr_auto] overflow-hidden rounded-2xl border border-slate-200/90 bg-[#dbe3ea] font-sans shadow-[0_24px_90px_-38px_rgba(15,23,42,0.9)] dark:border-slate-600/90 dark:bg-gradient-to-br dark:from-[#0d1422] dark:via-[#111a2a] dark:to-[#172235]`,
             className,
             { 'transition-transform': isAnimationComplete }
           )}

@@ -11,6 +11,7 @@ export interface UserInfo {
   createTime: number
   themeMode: 'system' | 'light' | 'dark'
   danmakuEnabled: boolean
+  shareDomainActivity?: boolean
   notificationEnabled: boolean
   notificationType: 'all' | 'at'
 }

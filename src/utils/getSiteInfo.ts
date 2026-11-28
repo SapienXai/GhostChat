@@ -1,4 +1,4 @@
-import { buildFullURL } from '@/utils'
+import { parseWebUrl } from './sharedSiteInfo'
 
 export interface SiteInfo {
   host: string
@@ -14,10 +14,12 @@ export interface SiteInfo {
 }
 
 const resolveIconURL = (path: string) => {
-  if (path.startsWith('data:') || path.startsWith('//')) {
-    return path
+  try {
+    const url = new URL(path, document.baseURI)
+    return parseWebUrl(url.href)?.href ?? ''
+  } catch {
+    return ''
   }
-  return buildFullURL(document.location.origin, path)
 }
 
 const getIconScore = (el: HTMLLinkElement): number => {
@@ -61,11 +63,18 @@ const getIcon = (): string => {
 }
 
 const getSocialLink = (selector: string): string | undefined => {
-  return document.querySelector<HTMLAnchorElement>(selector)?.href
+  const href = document.querySelector<HTMLAnchorElement>(selector)?.href
+  return parseWebUrl(href)?.href
 }
 
+let cached: { url: string; title: string; expires: number; value: SiteInfo } | undefined
+
 const getSiteInfo = (): SiteInfo => {
-  return {
+  const url = document.location.href
+  const title = document.title
+  const now = Date.now()
+  if (cached && cached.url === url && cached.title === title && cached.expires > now) return cached.value
+  const info = {
     host: document.location.host,
     hostname: document.location.hostname,
     href: document.location.href,
@@ -83,6 +92,8 @@ const getSiteInfo = (): SiteInfo => {
     telegram: getSocialLink('a[href*="t.me"]'),
     discord: getSocialLink('a[href*="discord.gg"]')
   }
+  cached = { url, title, expires: now + 1000, value: info }
+  return info
 }
 
 export default getSiteInfo

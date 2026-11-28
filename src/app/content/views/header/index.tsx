@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type FC } from 'react'
+import { useState, useEffect, type FC } from 'react'
 import { Globe2Icon } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card'
@@ -14,6 +14,7 @@ import { AvatarCircles } from '@/components/magicui/avatar-circles'
 import Link from '@/components/link'
 import NumberFlow from '@number-flow/react'
 import SocialLinks from './social-links'
+import { observeWalletInfo, type WalletInfo } from '@/utils/getWalletInfo'
 import { detectWeb3Context, getChainIcon, getPlatformIcon } from '@/utils/detectWeb3'
 import {
   createNextSimulatedPresenceState,
@@ -32,9 +33,11 @@ const Header: FC = () => {
   const chatUserList = useRemeshQuery(chatRoomDomain.query.UserListQuery())
   const virtualUserList = useRemeshQuery(virtualRoomDomain.query.UserListQuery())
   const awayUsers = useRemeshQuery(chatRoomDomain.query.AwayUsersQuery())
-  const connectionState = useRemeshQuery(chatRoomDomain.query.ConnectionStateQuery())
+  const localConnection = useRemeshQuery(chatRoomDomain.query.ConnectionStateQuery())
+  const globalConnection = useRemeshQuery(virtualRoomDomain.query.ConnectionStateQuery())
   const roomScope = useRemeshQuery(chatRoomDomain.query.RoomScopeQuery())
   const isGlobalScope = roomScope === 'global'
+  const connectionState = isGlobalScope ? globalConnection : localConnection
   const localHumanOnlineCount = chatUserList.length
   const globalHumanOnlineCount = virtualUserList.length
   const displayHumanOnlineCount = isGlobalScope ? globalHumanOnlineCount : localHumanOnlineCount
@@ -45,7 +48,7 @@ const Header: FC = () => {
   const simulatedOnline = isGlobalScope ? simulatedPresence.global : simulatedPresence.local
   const botsOnline = simulatedOnline.botsOnline
   const aiOnline = simulatedOnline.aiOnline
-  const displayOnlineCount = displayHumanOnlineCount + botsOnline.length + aiOnline.length
+  const displayOnlineCount = displayHumanOnlineCount
 
   useEffect(() => {
     if (!ENABLE_SIMULATED_PRESENCE) return
@@ -68,7 +71,7 @@ const Header: FC = () => {
   }, [])
 
   const virtualOnlineGroup = virtualUserList
-    .flatMap((user) => user.fromInfos.map((from) => ({ from, user })))
+    .flatMap((user) => user.fromInfos.filter((from) => from.origin).map((from) => ({ from, user })))
     .reduce<(FromInfo & { users: RoomUser[] })[]>((acc, item) => {
       const existSite = acc.find((group) => group.origin === item.from.origin)
       if (existSite) {
@@ -85,14 +88,18 @@ const Header: FC = () => {
   const [virtualOnlineGroupScrollParentRef, setVirtualOnlineGroupScrollParentRef] = useState<HTMLDivElement | null>(
     null
   )
-  const riskAssessment = useMemo(() => getRiskAssessment({ siteInfo, web3 }), [siteInfo, web3])
+  const [walletInfo, setWalletInfo] = useState<WalletInfo>()
+  useEffect(() => observeWalletInfo(setWalletInfo), [])
+  const riskAssessment = getRiskAssessment({ siteInfo, web3, walletInfo })
 
   const riskToneClass =
-    riskAssessment.level === 'LOW'
-      ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700 dark:border-emerald-900/70 dark:bg-emerald-900/20 dark:text-emerald-300'
-      : riskAssessment.level === 'MEDIUM'
-        ? 'border-amber-200 bg-amber-50/70 text-amber-700 dark:border-amber-900/70 dark:bg-amber-900/20 dark:text-amber-300'
-        : 'border-rose-200 bg-rose-50/70 text-rose-700 dark:border-rose-900/70 dark:bg-rose-900/20 dark:text-rose-300'
+    riskAssessment.level === 'UNKNOWN'
+      ? 'border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+      : riskAssessment.level === 'LOW'
+        ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700 dark:border-emerald-900/70 dark:bg-emerald-900/20 dark:text-emerald-300'
+        : riskAssessment.level === 'MEDIUM'
+          ? 'border-amber-200 bg-amber-50/70 text-amber-700 dark:border-amber-900/70 dark:bg-amber-900/20 dark:text-amber-300'
+          : 'border-rose-200 bg-rose-50/70 text-rose-700 dark:border-rose-900/70 dark:bg-rose-900/20 dark:text-rose-300'
   const riskFillClass =
     riskAssessment.level === 'LOW'
       ? 'bg-emerald-500'
@@ -105,26 +112,17 @@ const Header: FC = () => {
       : riskAssessment.level === 'MEDIUM'
         ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
         : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-  const positiveSignals = riskAssessment.reasons.filter((reason) => reason.impact > 0).length
+  const contextualSignals = riskAssessment.reasons.filter((reason) => reason.impact === 0).length
   const negativeSignals = riskAssessment.reasons.filter((reason) => reason.impact < 0).length
-  const connectionDotClass =
-    connectionState === 'connected'
-      ? 'bg-emerald-500'
-      : connectionState === 'connecting'
-        ? 'bg-amber-500'
-        : connectionState === 'error'
-          ? 'bg-rose-500'
-          : 'bg-slate-400'
-  const connectionLabel =
-    connectionState === 'connected'
-      ? displayHumanOnlineCount > 1
-        ? 'P2P Ready'
-        : 'P2P Waiting Peer'
-      : connectionState === 'connecting'
-        ? 'P2P Connecting'
-        : connectionState === 'error'
-          ? 'P2P Error'
-          : 'P2P Offline'
+  const [connectionLabel, connectionDotClass] = {
+    offline: ['P2P Offline', 'bg-slate-400'],
+    connecting: ['P2P Connecting', 'bg-amber-500'],
+    'signaling-ready': ['P2P Joining Room', 'bg-amber-500'],
+    joined: ['P2P Waiting Peer', 'bg-amber-500'],
+    'peer-ready': ['P2P Ready', 'bg-emerald-500'],
+    reconnecting: ['P2P Reconnecting', 'bg-amber-500'],
+    failed: ['P2P Connection Failed', 'bg-rose-500']
+  }[connectionState]
   const renderSimulatedGroup = (label: string, characters: SimulatedPresenceCharacter[]) => (
     <div className="rounded-md border border-black/5 bg-white/35 dark:border-white/10 dark:bg-slate-900/35">
       <div className="flex items-center justify-between px-2 py-1 text-[9px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-200">
@@ -168,7 +166,7 @@ const Header: FC = () => {
   )
 
   return (
-    <div className="relative z-10 mx-3 mt-3 grid h-16 grid-flow-col grid-cols-[auto_1fr] items-center justify-between rounded-2xl border border-white/45 bg-white/60 px-4 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/60">
+    <div className="relative z-10 mx-3 mt-3 grid h-16 grid-flow-col grid-cols-[auto_minmax(0,1fr)] items-center justify-between rounded-2xl border border-white/45 bg-white/60 px-4 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/60">
       {web3.isWeb3Site && (
         <span className="absolute right-3 top-1.5 inline-flex items-center gap-1.5 rounded-full border border-white/45 bg-white/75 px-2 py-1 text-[9px] font-medium leading-none text-slate-700 shadow-xs backdrop-blur-sm dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-100">
           <span aria-hidden className="opacity-90">
@@ -193,12 +191,12 @@ const Header: FC = () => {
           </AvatarFallback>
         </Avatar>
       </div>
-      <div className="grid justify-start gap-y-0 pl-0">
+      <div className="grid min-w-0 grid-cols-1 gap-y-0 pl-0">
         <div className="flex items-center gap-2">
           <HoverCard>
             <HoverCardTrigger asChild>
               <Button
-                className="mb-0 ml-[5px] overflow-visible rounded-md p-0 text-slate-700 hover:text-slate-900 dark:text-slate-100 dark:hover:text-white"
+                className="mb-0 ml-[5px] min-w-0 shrink rounded-md p-0 text-slate-700 hover:text-slate-900 dark:text-slate-100 dark:hover:text-white"
                 variant="link"
               >
                 <span className="truncate text-base font-semibold text-slate-600 dark:text-slate-50">
@@ -349,8 +347,8 @@ const Header: FC = () => {
                 </div>
                 {ENABLE_SIMULATED_PRESENCE && (
                   <>
-                    {renderSimulatedGroup('Bots', botsOnline)}
-                    {renderSimulatedGroup('AI', aiOnline)}
+                    {renderSimulatedGroup('Simulated bots', botsOnline)}
+                    {renderSimulatedGroup('Simulated AI', aiOnline)}
                   </>
                 )}
               </div>
@@ -361,6 +359,9 @@ const Header: FC = () => {
               <span className={cn('relative inline-flex size-full rounded-full', connectionDotClass)}></span>
             </span>
             <span>{connectionLabel}</span>
+            <span className="sr-only" role="status">
+              {connectionState === 'failed' ? 'GhostChat could not join the selected room.' : ''}
+            </span>
           </span>
           <HoverCard openDelay={120} closeDelay={80}>
             <HoverCardTrigger asChild>
@@ -368,15 +369,21 @@ const Header: FC = () => {
                 className="h-auto rounded px-0 py-0 text-[8px] leading-none text-slate-600 hover:no-underline dark:text-slate-200"
                 variant="link"
               >
-                <span className="text-slate-500 dark:text-slate-100">Score {riskAssessment.score}/100</span>
+                <span className="text-slate-500 dark:text-slate-100">
+                  {riskAssessment.level === 'UNKNOWN' ? 'Site signals' : `Signals ${riskAssessment.score}/100`}
+                </span>
               </Button>
             </HoverCardTrigger>
             <HoverCardContent className="w-72 rounded-lg border border-white/45 bg-white/85 p-2 backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/85">
               <div className={cn('rounded-lg border p-2.5', riskToneClass)}>
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-[10px] font-medium uppercase tracking-[0.08em] opacity-80">Risk Score</div>
-                    <div className="mt-1 text-xl font-semibold leading-none">{riskAssessment.score}/100</div>
+                    <div className="text-[10px] font-medium uppercase tracking-[0.08em] opacity-80">
+                      Site Risk Signals
+                    </div>
+                    <div className="mt-1 text-xl font-semibold leading-none">
+                      {riskAssessment.level === 'UNKNOWN' ? 'Insufficient data' : `${riskAssessment.score}/100`}
+                    </div>
                   </div>
                   <span className={cn('rounded-full px-2 py-1 text-[10px] font-semibold leading-none', riskBadgeClass)}>
                     {riskAssessment.level}
@@ -385,14 +392,15 @@ const Header: FC = () => {
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
                   <div
                     className={cn('h-full rounded-full transition-all', riskFillClass)}
-                    style={{ width: `${riskAssessment.score}%` }}
+                    style={{ width: `${riskAssessment.level === 'UNKNOWN' ? 0 : riskAssessment.score}%` }}
                   />
                 </div>
                 <div className="mt-1.5 flex items-center justify-between text-[10px] opacity-85">
                   <span>Risk signals: {negativeSignals}</span>
-                  <span>Trust signals: {positiveSignals}</span>
+                  <span>Context signals: {contextualSignals}</span>
                 </div>
                 <div className="mt-2 space-y-1.5">
+                  <p className="mt-2 text-[10px]">Based on page and URL heuristics. No contract audit performed.</p>
                   {riskAssessment.reasons.slice(0, 4).map((reason) => (
                     <div
                       key={reason.label}

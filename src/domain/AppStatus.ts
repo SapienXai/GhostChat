@@ -113,6 +113,11 @@ const AppStatusDomain = Remesh.domain({
       }
     })
 
+    const LoadStatusCommand = domain.command({
+      name: 'AppStatus.LoadStatusCommand',
+      impl: (_, value: AppStatus) => StatusState().new(value)
+    })
+
     const SyncToStorageEvent = domain.event({
       name: 'UserInfo.SyncToStorageEvent',
       impl: ({ get }) => {
@@ -123,10 +128,10 @@ const AppStatusDomain = Remesh.domain({
     storageEffect
       .set(SyncToStorageEvent)
       .get<AppStatus>((value) => [
-        UpdateStatusCommand(value ?? defaultStatusState),
+        LoadStatusCommand(value ?? defaultStatusState),
         StatusLoadModule.command.SetFinishedCommand()
       ])
-      .watch<AppStatus>((value) => [UpdateStatusCommand(value ?? defaultStatusState)])
+      .watch<AppStatus>((value) => (value ? LoadStatusCommand(value) : null))
 
     domain.effect({
       name: 'OnMessageEffect',

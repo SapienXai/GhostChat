@@ -1,3 +1,4 @@
+import { sharedSiteInfo } from '@/utils/sharedSiteInfo'
 import { type FC } from 'react'
 import { CornerUpLeftIcon, ExternalLinkIcon, ThumbsDownIcon, ThumbsUpIcon } from 'lucide-react'
 import LikeButton from './like-button'
@@ -36,22 +37,9 @@ const MessageItem: FC<MessageItemProps> = (props) => {
   const canReply = Boolean(props.onReply)
 
   let content = typeof props.data.body === 'string' ? props.data.body : ''
-  const sourceHostname =
-    typeof props.data.fromInfo?.hostname === 'string' && props.data.fromInfo.hostname.length > 0
-      ? props.data.fromInfo.hostname
-      : typeof props.data.fromInfo?.href === 'string' && props.data.fromInfo.href.length > 0
-        ? (() => {
-            try {
-              return new URL(props.data.fromInfo!.href).hostname
-            } catch {
-              return undefined
-            }
-          })()
-        : undefined
-  const sourceHref =
-    typeof props.data.fromInfo?.href === 'string' && props.data.fromInfo.href.length > 0
-      ? props.data.fromInfo.href
-      : undefined
+  const { hostname: sourceHostname, href: sourceHref } = sharedSiteInfo(
+    props.data.fromInfo?.origin ?? props.data.fromInfo?.href
+  )
   const showSourceInfo = Boolean(props.showSourceInfo && sourceHostname && sourceHref)
   const replyBody =
     typeof props.data.reply?.body === 'string' ? props.data.reply.body.replace(/\s+/g, ' ').trim() : undefined
@@ -156,6 +144,18 @@ const MessageItem: FC<MessageItemProps> = (props) => {
           <div className="pb-2 pt-1">
             <Markdown>{content}</Markdown>
           </div>
+          {props.isOwnMessage && props.data.delivery && (
+            <p className="mb-1 text-[10px] text-slate-600 dark:text-slate-200" aria-live="polite">
+              {
+                {
+                  sending: 'Sending…',
+                  acknowledged: 'Received by a peer',
+                  local: 'Local only',
+                  unconfirmed: 'Delivery unconfirmed'
+                }[props.data.delivery]
+              }
+            </p>
+          )}
           {(canReact || canReply) && (
             <div
               className={cn(

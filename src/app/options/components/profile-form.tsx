@@ -26,6 +26,7 @@ const defaultUserInfo: UserInfo = {
   createTime: Date.now(),
   themeMode: 'light',
   danmakuEnabled: true,
+  shareDomainActivity: false,
   notificationEnabled: true,
   notificationType: 'at'
 }
@@ -51,6 +52,7 @@ const formSchema = v.object({
     v.union([v.literal('system'), v.literal('light'), v.literal('dark')], 'Please select extension theme mode.')
   ),
   danmakuEnabled: v.boolean(),
+  shareDomainActivity: v.optional(v.boolean(), false),
   notificationEnabled: v.boolean(),
   notificationType: v.pipe(v.string(), v.union([v.literal('all'), v.literal('at')], 'Please select notification type.'))
 })
@@ -68,7 +70,7 @@ const ProfileForm: FC = () => {
 
   // Update defaultValues
   useEffect(() => {
-    userInfo && form.reset(userInfo)
+    userInfo && form.reset({ ...userInfo, shareDomainActivity: userInfo.shareDomainActivity ?? false })
   }, [userInfo, form])
 
   const handleSubmit = (userInfo: UserInfo) => {
@@ -233,6 +235,27 @@ const ProfileForm: FC = () => {
               </FormControl>
               <FormDescription>Enabling this option will display desktop notifications for messages.</FormDescription>
               <FormMessage />
+            </FormItem>
+          )}
+        />
+        <FormField
+          control={form.control}
+          name="shareDomainActivity"
+          render={({ field }) => (
+            <FormItem>
+              <div className="flex items-center space-x-2">
+                <FormControl>
+                  <Checkbox
+                    id="share-domain-activity"
+                    checked={field.value ?? false}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+                <FormLabel htmlFor="share-domain-activity">Share site activity in Global</FormLabel>
+              </div>
+              <FormDescription>
+                Include your site's origin in discovery and copy your new site-room messages to Global.
+              </FormDescription>
             </FormItem>
           )}
         />

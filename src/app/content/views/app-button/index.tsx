@@ -1,6 +1,6 @@
 import { type FC, useRef, useState, type MouseEvent, useEffect } from 'react'
 import { SettingsIcon, MoonIcon, SunIcon, HandIcon } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,7 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
 
   const isDarkMode = userInfo?.themeMode === 'dark' ? true : userInfo?.themeMode === 'light' ? false : checkDarkMode()
 
+  const reduceMotion = useReducedMotion()
   const [menuOpen, setMenuOpen] = useState(false)
   const audioContextRef = useRef<AudioContext | null>(null)
   const canPlaySoundRef = useRef(false)
@@ -63,7 +64,7 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
     minX: 50,
     maxX: window.innerWidth - 50,
     maxY: window.innerHeight - 22,
-    minY: 750
+    minY: Math.min(375, window.innerHeight - 22)
   })
 
   useWindowResize(({ width, height }) => {
@@ -73,6 +74,13 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
   useEffect(() => {
     send(appStatusDomain.command.UpdatePositionCommand({ x, y }))
   }, [x, y])
+
+  useEffect(
+    () => () => {
+      if (audioContextRef.current) void audioContextRef.current.close()
+    },
+    []
+  )
 
   const playMessagePing = () => {
     const now = Date.now()
@@ -233,6 +241,8 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
       </AnimatePresence>
       <Button
         ref={appButtonRef}
+        aria-label={appOpenStatus ? 'Close GhostChat' : 'Open GhostChat'}
+        aria-expanded={appOpenStatus}
         onMouseDown={handleIconMouseDown}
         onMouseMove={handleIconMouseMove}
         onClick={handleIconClick}
@@ -267,7 +277,7 @@ const AppButton: FC<AppButtonProps> = ({ className }) => {
         <div className="relative z-15 h-full w-full rounded-full p-0.5">
           <video
             src={floatingVideoUrl}
-            autoPlay
+            autoPlay={!reduceMotion}
             loop
             muted
             playsInline

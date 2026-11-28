@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client'
 import { Remesh } from 'remesh'
 import { RemeshRoot, RemeshScope } from 'remesh-react'
 // import { RemeshLogger } from 'remesh-logger'
-import { defineContentScript, createShadowRootUi } from '#imports'
+import { browser, defineContentScript, createShadowRootUi } from '#imports'
 
 import App from './App'
+import Peer from '@/domain/impls/Peer'
+import { TURN_CONFIGURATION_KEY } from '@/domain/impls/rtcConfiguration'
 import { LocalStorageImpl, IndexDBStorageImpl, BrowserSyncStorageImpl } from '@/domain/impls/Storage'
 import { DanmakuImpl } from '@/domain/impls/Danmaku'
 import { NotificationImpl } from '@/domain/impls/Notification'
@@ -26,6 +28,8 @@ export default defineContentScript({
   matches: ['https://*/*'],
   excludeMatches: ['*://localhost/*', '*://127.0.0.1/*', '*://*.csdn.net/*', '*://*.csdn.com/*'],
   async main(ctx) {
+    const turn = await browser.storage.local.get(TURN_CONFIGURATION_KEY).catch((): Record<string, unknown> => ({}))
+    Peer.getInstance().configureTurn(turn[TURN_CONFIGURATION_KEY])
     const store = Remesh.store({
       externs: [
         LocalStorageImpl,

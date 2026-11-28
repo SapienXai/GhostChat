@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Globe2Icon, Settings2Icon, ShieldIcon, UsersIcon } from 'lucide-react'
+import { EllipsisIcon, Globe2Icon, Settings2Icon, ShieldIcon } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { ActionMenu, ActionMenuContent, ActionMenuItem, ActionMenuTrigger } from '../../components/action-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import Link from '@/components/link'
 import { cn, getRiskAssessment, getSiteInfo } from '@/utils'
@@ -26,7 +27,6 @@ import {
 const panelStyle =
   'max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 motion-reduce:animate-none'
 const subtext = 'text-xs text-slate-600 dark:text-slate-300'
-const controls = 'h-8 rounded-lg px-2 text-xs text-slate-700 dark:text-slate-200'
 
 function SimulatedGroup({ label, characters }: { label: string; characters: SimulatedPresenceCharacter[] }) {
   return (
@@ -112,25 +112,22 @@ export default function Header() {
   const risk = getRiskAssessment({ siteInfo: site, web3, walletInfo: wallet })
 
   return (
-    <header className="shrink-0 border-b border-slate-200 bg-white px-3 pb-1.5 pt-3 dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex min-w-0 items-center gap-2">
-        <Avatar className="size-8 shrink-0 rounded-lg bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+    <header className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex min-w-0 items-center gap-1">
+        <Avatar className="mr-1 size-8 shrink-0 rounded-lg bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
           {!isGlobal && <AvatarImage src={site.icon} alt="" />}
           <AvatarFallback className="rounded-lg bg-transparent">
             <Globe2Icon className="size-4" aria-hidden="true" />
           </AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-medium text-sky-800 dark:text-sky-300">
-            {isGlobal ? 'Global chat' : 'Local chat'}
-          </p>
           <Popover>
             <PopoverTrigger asChild>
               <Button
                 type="button"
                 variant="ghost"
                 title={roomName}
-                className="block h-auto max-w-full truncate rounded-md p-0 text-left text-sm font-semibold hover:bg-transparent"
+                className="block h-auto max-w-full truncate rounded-md p-0 text-left text-[13px] leading-5 font-semibold hover:bg-transparent"
               >
                 {roomName}
               </Button>
@@ -162,111 +159,135 @@ export default function Header() {
               )}
             </PopoverContent>
           </Popover>
-        </div>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" className={controls}>
-              <ShieldIcon data-icon="inline-start" aria-hidden="true" /> Site signals
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent aria-label="Site signals" align="end" className={panelStyle}>
-            <h2 className="text-sm font-semibold">Site signals for this page</h2>
-            <p className={cn(subtext, 'mt-1 break-all')}>{site.hostname}</p>
-            {web3.isWeb3Site && (
-              <p className={cn(subtext, 'mt-2')}>
-                {getPlatformIcon(web3.platform)} {web3.platform}
-                {web3.chain && (
+          <div className="flex flex-wrap items-center gap-x-1.5">
+            <span
+              role="status"
+              className={cn(subtext, 'inline-flex items-center gap-1.5 whitespace-nowrap')}
+              title={state === 'peer-ready' ? 'A peer-to-peer chat connection is available' : undefined}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1.5 rounded-full',
+                  state === 'peer-ready' ? 'bg-emerald-600' : state === 'failed' ? 'bg-rose-600' : 'bg-slate-400'
+                )}
+              />
+              {status}
+            </span>
+            <span aria-hidden="true" className={subtext}>
+              ·
+            </span>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" className={cn(subtext, 'h-6 rounded-md px-1 font-medium')}>
+                  {countLabel}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent aria-label="Room presence" align="start" className={cn(panelStyle, 'w-64 space-y-3')}>
+                <section>
+                  <h2 className="text-sm font-semibold">
+                    Humans <span className={subtext}>{users.length}</span>
+                  </h2>
+                  <p className={cn(subtext, 'mb-1')}>Includes you when you’re in the room.</p>
+                  <ul>
+                    {users.map((user) => (
+                      <li key={user.userId} className="flex min-w-0 items-center gap-2 py-1 text-xs">
+                        <Avatar className="size-5 shrink-0">
+                          <AvatarImage src={user.userAvatar} alt="" />
+                          <AvatarFallback>{user.username.at(0)}</AvatarFallback>
+                        </Avatar>
+                        <span className="min-w-0 truncate">{user.username}</span>
+                        {!isGlobal && awayUsers.some((away) => away.userId === user.userId) && (
+                          <span className={subtext}>(Away)</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+                {ENABLE_SIMULATED_PRESENCE && (
                   <>
-                    {' '}
-                    · {getChainIcon(web3.chain)} {web3.chain}
+                    <SimulatedGroup label="Simulated bots" characters={presence.botsOnline} />
+                    <SimulatedGroup label="Simulated AI" characters={presence.aiOnline} />
                   </>
                 )}
+              </PopoverContent>
+            </Popover>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                aria-label="Site signals"
+                title="Site signals"
+              >
+                <ShieldIcon aria-hidden="true" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent aria-label="Site signals" align="end" className={panelStyle}>
+              <h2 className="text-sm font-semibold">Site signals for this page</h2>
+              <p className={cn(subtext, 'mt-1 break-all')}>{site.hostname}</p>
+              {web3.isWeb3Site && (
+                <p className={cn(subtext, 'mt-2')}>
+                  {getPlatformIcon(web3.platform)} {web3.platform}
+                  {web3.chain && (
+                    <>
+                      {' '}
+                      · {getChainIcon(web3.chain)} {web3.chain}
+                    </>
+                  )}
+                </p>
+              )}
+              <p className="mt-3 text-sm font-medium">
+                {risk.level === 'UNKNOWN'
+                  ? 'Insufficient data'
+                  : `${risk.score}/100 · ${risk.level.toLowerCase()} risk signals`}
               </p>
-            )}
-            <p className="mt-3 text-sm font-medium">
-              {risk.level === 'UNKNOWN'
-                ? 'Insufficient data'
-                : `${risk.score}/100 · ${risk.level.toLowerCase()} risk signals`}
-            </p>
-            <p className={cn(subtext, 'mt-1')}>
-              Page and URL heuristics. They do not verify safety or audit smart contracts.
-            </p>
-            <div className="mt-3 divide-y divide-slate-200 dark:divide-slate-700">
-              {risk.reasons.map((reason) => (
-                <div key={reason.label} className="py-1.5">
-                  <div className="flex justify-between gap-2 text-xs font-medium">
-                    <span>{reason.label}</span>
-                    <span className="shrink-0">
-                      {reason.impact === 0 ? 'Context' : reason.impact > 0 ? `+${reason.impact}` : reason.impact}
-                    </span>
+              <p className={cn(subtext, 'mt-1')}>
+                Page and URL heuristics. They do not verify safety or audit smart contracts.
+              </p>
+              <div className="mt-3 divide-y divide-slate-200 dark:divide-slate-700">
+                {risk.reasons.map((reason) => (
+                  <div key={reason.label} className="py-1.5">
+                    <div className="flex justify-between gap-2 text-xs font-medium">
+                      <span>{reason.label}</span>
+                      <span className="shrink-0">
+                        {reason.impact === 0 ? 'Context' : reason.impact > 0 ? `+${reason.impact}` : reason.impact}
+                      </span>
+                    </div>
+                    <p className={subtext}>{reason.detail}</p>
                   </div>
-                  <p className={subtext}>{reason.detail}</p>
-                </div>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-8 rounded-lg"
-          aria-label="Open GhostChat settings"
-          onClick={() => void messenger.sendMessage(EVENT.OPTIONS_PAGE_OPEN, undefined).catch(() => {})}
-        >
-          <Settings2Icon aria-hidden="true" />
-        </Button>
-      </div>
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2">
-        <span
-          role="status"
-          className={cn(subtext, 'inline-flex items-center gap-1.5 pl-1')}
-          title={state === 'peer-ready' ? 'A peer-to-peer chat connection is available' : undefined}
-        >
-          <span
-            aria-hidden="true"
-            className={cn(
-              'size-1.5 rounded-full',
-              state === 'peer-ready' ? 'bg-emerald-600' : state === 'failed' ? 'bg-rose-600' : 'bg-slate-400'
-            )}
-          />
-          {status}
-        </span>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" className={controls}>
-              <UsersIcon data-icon="inline-start" aria-hidden="true" /> {countLabel}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent aria-label="Room presence" align="end" className={cn(panelStyle, 'w-64 space-y-3')}>
-            <section>
-              <h2 className="text-sm font-semibold">
-                Humans <span className={subtext}>{users.length}</span>
-              </h2>
-              <p className={cn(subtext, 'mb-1')}>Includes you when you’re in the room.</p>
-              <ul>
-                {users.map((user) => (
-                  <li key={user.userId} className="flex min-w-0 items-center gap-2 py-1 text-xs">
-                    <Avatar className="size-5 shrink-0">
-                      <AvatarImage src={user.userAvatar} alt="" />
-                      <AvatarFallback>{user.username.at(0)}</AvatarFallback>
-                    </Avatar>
-                    <span className="min-w-0 truncate">{user.username}</span>
-                    {!isGlobal && awayUsers.some((away) => away.userId === user.userId) && (
-                      <span className={subtext}>(Away)</span>
-                    )}
-                  </li>
                 ))}
-              </ul>
-            </section>
-            {ENABLE_SIMULATED_PRESENCE && (
-              <>
-                <SimulatedGroup label="Simulated bots" characters={presence.botsOnline} />
-                <SimulatedGroup label="Simulated AI" characters={presence.aiOnline} />
-              </>
-            )}
-          </PopoverContent>
-        </Popover>
+              </div>
+            </PopoverContent>
+          </Popover>
+          <ActionMenu>
+            <ActionMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-8"
+                aria-label="Room options"
+                title="Room options"
+              >
+                <EllipsisIcon aria-hidden="true" />
+              </Button>
+            </ActionMenuTrigger>
+            <ActionMenuContent align="end">
+              <ActionMenuItem
+                onSelect={() => void messenger.sendMessage(EVENT.OPTIONS_PAGE_OPEN, undefined).catch(() => {})}
+              >
+                <Settings2Icon aria-hidden="true" />
+                Settings
+              </ActionMenuItem>
+            </ActionMenuContent>
+          </ActionMenu>
+        </div>
       </div>
     </header>
   )

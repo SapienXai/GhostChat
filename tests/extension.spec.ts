@@ -324,8 +324,40 @@ test('the chat composer fits a narrow panel on sites with a long hostname', asyn
         )
         .toBe(true)
     }
+    const height = async () => (await composer.boundingBox())!.height
+    const initialHeight = await height()
+    expect(initialHeight).toBeLessThan(45)
+    await composer.fill('First line\nSecond line\nThird line')
+    await expect.poll(height).toBeGreaterThan(initialHeight + 30)
+    await composer.fill(Array.from({ length: 12 }, (_, index) => `Line ${index + 1}`).join('\n'))
+    expect(await height()).toBeLessThanOrEqual(112)
+    await expect.poll(() => composer.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await composer.fill('')
+    await expect.poll(height).toBe(initialHeight)
+
+    const roomOptions = profile.page.getByRole('button', { name: 'Room options' })
+    await roomOptions.focus()
+    await roomOptions.press('ArrowDown')
+    const settings = profile.page.getByRole('menuitem', { name: 'Settings' })
+    await expect(settings).toBeFocused()
+    await settings.press('Escape')
+    await expect(roomOptions).toBeFocused()
+
+    const launcher = profile.page.getByRole('button', { name: 'Close GhostChat' })
+    const sendButton = profile.page.getByRole('button', { name: 'Send', exact: true })
+    expect((await sendButton.boundingBox())!.y + (await sendButton.boundingBox())!.height).toBeLessThan(
+      (await launcher.boundingBox())!.y
+    )
+    await composer.fill('Narrow viewport pointer send')
+    await sendButton.click()
+    await expect(profile.page.locator('[data-message-id]').getByText('Narrow viewport pointer send')).toHaveCount(1)
     await sendText(profile.page, 'Narrow viewport keyboard send')
     await expect(profile.page.locator('[data-message-id]').getByText('Narrow viewport keyboard send')).toHaveCount(1)
+    await expect(
+      profile.page
+        .locator('[data-message-id][data-message-group-start="false"]')
+        .getByText('Narrow viewport keyboard send')
+    ).toHaveCount(1)
   } finally {
     await profile.close()
   }
@@ -444,7 +476,7 @@ test('packaged widget startup and resource sample', async () => {
       })
     )
     if (!baseline) {
-      await expect(user.page.getByText('Site signals', { exact: true })).toBeVisible()
+      await expect(user.page.getByRole('button', { name: 'Site signals', exact: true })).toBeVisible()
       if (!benchmark) {
         for (const scope of ['Local', 'Global']) {
           if (scope === 'Global') await user.page.getByRole('switch', { name: /local and global/i }).click()
@@ -1050,7 +1082,8 @@ test('exact published Chrome ZIP upgrades in place across two origins', async ()
     const received = b.page.locator('[data-message-id]').filter({ hasText: nextMessage })
     await expect(received).toHaveCount(1)
     await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
-    await received.locator('button:has(svg.lucide-thumbs-up)').click()
+    await received.getByRole('button', { name: /^Actions for message/ }).click()
+    await b.page.getByRole('menuitemcheckbox', { name: 'Like', exact: true }).click()
     const expectNewHistory = async (options: Page) => {
       await expect
         .poll(async () => (await historyRecords(options, sites[1], key)).filter(({ body }) => body === nextMessage))
@@ -1777,9 +1810,31 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await expect(b.page.getByText('parity-alice is typing...', { exact: true })).toBeVisible()
       await composer.press('Enter')
       await expect(row(b.page, 'parity formatted').locator('strong')).toHaveText('parity formatted')
-      await row(b.page, 'parity formatted').getByRole('button', { name: 'Reply' }).click()
+      const actions = row(b.page, 'parity formatted').getByRole('button', {
+        name: 'Actions for message from parity-alice'
+      })
+      await actions.focus()
+      await actions.press('ArrowDown')
+      const replyAction = b.page.getByRole('menuitem', { name: 'Reply', exact: true })
+      await expect(replyAction).toBeFocused()
+      await b.page.keyboard.press('ArrowDown')
+      await expect(b.page.getByRole('menuitemcheckbox', { name: 'Like', exact: true })).toBeFocused()
+      await b.page.keyboard.press('End')
+      await expect(b.page.getByRole('menuitemcheckbox', { name: 'Dislike', exact: true })).toBeFocused()
+      await b.page.keyboard.press('Home')
+      await expect(replyAction).toBeFocused()
+      await b.page.keyboard.press('Tab')
+      await expect(replyAction).toHaveCount(0)
+      await expect(actions).not.toBeFocused()
+      await actions.focus()
+      await actions.press('ArrowDown')
+      await replyAction.press('Escape')
+      await expect(actions).toBeFocused()
+      await actions.press('Enter')
+      await replyAction.press('Enter')
       await expect(b.page.getByText('Replying to parity-alice', { exact: true })).toBeVisible()
       const reply = b.page.locator('ghost-chat textarea')
+      await expect(reply).toBeFocused()
       await reply.pressSequentially('reply fixture @a', { delay: 40 })
       const suggestion = b.page
         .locator('ghost-chat .fixed[class*="-translate-y-full"]')
@@ -1800,7 +1855,12 @@ test('exact widget interactions preserve chat and discovery features', async () 
           )
         )
         .toMatchObject({ atUsers: [{ userId: 'parity-alice' }], reply: { userId: 'parity-alice' } })
-      await row(b.page, 'parity formatted').locator('button:has(svg.lucide-thumbs-up)').click()
+      await actions.click()
+      await b.page.getByRole('menuitemcheckbox', { name: 'Like', exact: true }).click()
+      await expect(row(b.page, 'parity formatted').getByRole('button', { name: 'Like (1)' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      )
       await expect
         .poll(
           async () =>

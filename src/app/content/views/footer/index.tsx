@@ -1,5 +1,5 @@
 import type { ChangeEvent, KeyboardEvent, ClipboardEvent } from 'react'
-import { useMemo, useRef, useState, useEffect, useCallback, type FC } from 'react'
+import { useId, useMemo, useRef, useState, useEffect, useCallback, type FC } from 'react'
 import { CornerDownLeftIcon, XIcon } from 'lucide-react'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import MessageInput from '../../components/message-input'
@@ -47,6 +47,7 @@ const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => 
   const chatRoomJoinIsFinished = useRemeshQuery(chatRoomDomain.query.JoinIsFinishedQuery())
   const replyTarget = useRemeshQuery(chatRoomDomain.query.ReplyTargetQuery())
 
+  const characterCountId = useId()
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const { x, y, selectionStart, selectionEnd, setRef } = useCursorPosition()
 
@@ -408,10 +409,21 @@ const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => 
   const root = getRootNode()
 
   return (
-    <div className="relative shrink-0 border-t border-slate-200 bg-white px-3 pb-2 pt-2 dark:border-slate-800 dark:bg-slate-900">
-      <p title={target} className="mb-1 truncate text-xs text-slate-600 dark:text-slate-300">
-        To <span className="font-medium text-slate-900 dark:text-slate-100">{target}</span>
-      </p>
+    <div className="relative shrink-0 border-t border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+      <div className="mb-1 flex items-center justify-between gap-2 px-1">
+        <p title={target} className="min-w-0 truncate text-[11px] text-slate-600 dark:text-slate-300">
+          To <span className="font-medium text-slate-900 dark:text-slate-100">{target}</span>
+        </p>
+        <span
+          id={characterCountId}
+          className={cn(
+            'shrink-0 text-[11px] tabular-nums text-slate-600 dark:text-slate-300',
+            message.length < MESSAGE_MAX_LENGTH * 0.8 && 'sr-only'
+          )}
+        >
+          {message.length}/{MESSAGE_MAX_LENGTH}
+        </span>
+      </div>
       <Presence present={autoCompleteListShow}>
         <Portal
           container={root}
@@ -466,9 +478,11 @@ const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => 
           </Button>
         </div>
       )}
-      <div className="relative rounded-xl border border-slate-200 bg-slate-50 focus-within:border-sky-600 dark:border-slate-700 dark:bg-slate-950 dark:focus-within:border-sky-400">
+      <div className="flex items-end gap-0.5 rounded-xl border border-slate-200 bg-slate-50 p-1 focus-within:border-sky-600 dark:border-slate-700 dark:bg-slate-950 dark:focus-within:border-sky-400">
         <MessageInput
           ref={shareRef}
+          className="flex-1"
+          descriptionId={characterCountId}
           value={message}
           placeholder="Write a message…"
           label={`Message to ${target}`}
@@ -483,21 +497,18 @@ const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => 
             isComposing.current = false
           }}
           maxLength={MESSAGE_MAX_LENGTH}
-        ></MessageInput>
-        <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-center">
-          <div className="pointer-events-auto flex items-center">
-            <EmojiButton onSelect={handleInjectEmoji}></EmojiButton>
-            <ImageButton disabled={inputLoading} onSelect={handleInjectImage}></ImageButton>
-          </div>
-          <Button
-            className="pointer-events-auto ml-auto h-7 rounded-lg bg-sky-800 px-2.5 text-xs text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
-            size="sm"
-            onClick={handleSend}
-          >
-            <span className="mr-1.5">Send</span>
-            <CornerDownLeftIcon data-icon="inline-end" aria-hidden="true" />
-          </Button>
-        </div>
+        />
+        <EmojiButton onSelect={handleInjectEmoji} />
+        <ImageButton disabled={inputLoading} onSelect={handleInjectImage} />
+        <Button
+          type="button"
+          className="h-9 rounded-lg bg-sky-800 text-xs text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
+          size="sm"
+          onClick={handleSend}
+        >
+          Send
+          <CornerDownLeftIcon className="size-3.5" aria-hidden="true" />
+        </Button>
       </div>
     </div>
   )

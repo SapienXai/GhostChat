@@ -22,6 +22,16 @@ const MessageList: FC<MessageListProps> = ({ children, messageCount }) => {
     if (el && followBottom) el.scrollTop = el.scrollHeight
   }, [messageCount, followBottom])
 
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || !followBottom) return
+    const observer = new ResizeObserver(() => {
+      el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [followBottom])
+
   const jumpToLatest = () => {
     scrollRef.current?.focus({ preventScroll: true })
     setFollowBottom(true)

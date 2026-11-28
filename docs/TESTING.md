@@ -98,3 +98,13 @@ With the fixture variables above the test uses the same loopback TLS signaling f
 3. Move one profile between networks, sleep and wake, close tabs and restore the browser. Confirm reconnect and verify background notifications with an unfocused browser window.
 4. In a disposable profile, install 0.6.4 first, create chat history and settings, then upgrade using the same extension ID. Visit the source origin and verify the historical messages, profile and widget position.
 5. Check a narrow viewport, a page with strong site CSS, SPA navigation and fullscreen. The risk panel should remain readable whether or not a wallet provider is present.
+
+## GhostChat 0.8.0 final-polish evidence
+
+Use a disposable browser profile and the exact unpacked package in `GHOSTCHAT_EXTENSION_DIR`. For the production bundle, set `GHOSTCHAT_FIXTURE_EXACT=1` and the existing `GHOSTCHAT_FIXTURE_TLS_CERT` / `GHOSTCHAT_FIXTURE_TLS_KEY` paths. The fixture is isolated to a non-production test port. Set `GHOSTCHAT_TEST_PORT` if running multiple suites at once.
+
+- Native Chrome and Edge use `GHOSTCHAT_NATIVE_BROWSER=chrome` or `edge`. Set `GHOSTCHAT_CHROMIUM_PATH` if the signed Edge executable lives outside the standard install path.
+- `GHOSTCHAT_POLISH_VISUAL=before` or `after` with `pnpm exec playwright test --grep 'capture matching final-polish'` captures the same scenarios at four widths under `.output/final-polish/visuals/`.
+- `GHOSTCHAT_POLISH_MEASURE=1` with `pnpm exec playwright test --grep 'measure populated history'` seeds bounded synthetic history in the disposable extension’s IndexedDB and drives the installed UI. Three runs per content type and scenario are the default. Output lines prefixed `HISTORY_BENCH` contain individual timings and renderer measurements. Compare the same browser, viewport and package mode. Avoid concurrent browser test loads during scoring.
+- `pnpm exec playwright test --grep 'delivery details|long history follows'` checks the actual delivery presentation, fine-pointer/touch behavior, zoom, scrolling, reply navigation, appending and lifecycle with a populated history.
+- To check direct upgrade, interoperability and separation, set `GHOSTCHAT_LEGACY_ZIP` to the published 0.6.4 Chrome ZIP, `GHOSTCHAT_V2_BASELINE_ZIP` to the verified 0.7.0 Chrome candidate and `GHOSTCHAT_CANDIDATE_ZIP` to the final branch Chrome ZIP. Run `pnpm exec playwright test --grep 'exact published|exact v2 ZIPs|exact release ZIPs'`.

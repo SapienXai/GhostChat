@@ -1,9 +1,10 @@
-import { type FC, type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { type FC, type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react'
 import { CompassIcon, MessageCircleIcon } from 'lucide-react'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import { Button } from '@/components/ui/button'
 
-import MessageList from '../../components/message-list'
+import MessageList, { type MessageListHandle } from '../../components/message-list'
+import { DeliveryAnnouncements } from '../../components/message-delivery'
 import MessageItem from '../../components/message-item'
 import PromptItem from '../../components/prompt-item'
 import TypingIndicator from '../../components/typing-indicator'
@@ -23,7 +24,6 @@ import type { RoomScope } from '@/domain/externs/ChatRoom'
 import { ENABLE_GHOST_TOWN_CTA } from '@/constants/config'
 import { GLOBAL_LOBBY_ROOM_ID, createDomainRoomId, normalizeRoomHostname } from '@/utils/roomRouting'
 import seedDomains from '@/data/seedDomains.json'
-import { nanoid } from 'nanoid'
 
 export type MainTab = 'chat' | 'discover'
 type DiscoverFilter = 'rooms' | 'trending' | 'new-rising'
@@ -42,6 +42,7 @@ export interface MainProps {
   onTabChange: (tab: MainTab) => void
   children: ReactNode
   historyStatus?: string
+  onUseStarter: (text: string) => void
 }
 
 const MESSAGE_GROUP_GAP_MS = 2 * 60 * 1_000
@@ -60,7 +61,7 @@ const CONVERSATION_STARTERS = [
   'One alpha, one warning. Go.'
 ] as const
 
-const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }) => {
+const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, onUseStarter }) => {
   const [filter, setFilter] = useState<DiscoverFilter>('rooms')
   const send = useRemeshSend()
   const messageListDomain = useRemeshDomain(MessageListDomain())
@@ -204,23 +205,12 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }
     )
   }
 
+  const listRef = useRef<MessageListHandle>(null)
+  const messageIndices = useMemo(() => new Map(messageList.map((message, index) => [message.id, index])), [messageList])
   const handleReplyNavigate = (messageId: string) => {
-    const root = getRootNode()
-    const target =
-      root.querySelector<HTMLElement>(`#gc-msg-${messageId}`) ??
-      root.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
-    if (!target) return
-    target.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-      block: 'center'
-    })
+    const index = messageIndices.get(messageId)
+    if (index !== undefined) listRef.current?.goToMessage(index)
   }
-  const scrollChatToBottom = useCallback(() => {
-    const root = getRootNode()
-    const scrollContainer = root.querySelector<HTMLDivElement>('[data-ghostchat-message-list-scroll="true"]')
-    if (!scrollContainer) return
-    scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' })
-  }, [])
   const isGlobalScope = roomScope === 'global'
   const connection = isGlobalScope ? globalConnection : localConnection
   const isEmptyRoom = !messageList.some((message) => message.type === MessageType.Normal)
@@ -256,46 +246,12 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }
     [globalTextMessageList, siteInfo.hostname, siteStats, virtualUserList]
   )
 
-  const handleStartFirstMessage = useCallback(() => {
-    const total = CONVERSATION_STARTERS.length
-    if (total <= 0) return
-
-    let nextIndex = Math.floor(Math.random() * total)
-    if (total > 1 && nextIndex === lastStarterIndexRef.current) {
-      nextIndex = (nextIndex + 1) % total
-    }
-    lastStarterIndexRef.current = nextIndex
-    const starter = CONVERSATION_STARTERS[nextIndex]
-
-    if (isGlobalScope) {
-      send(
-        virtualRoomDomain.command.SendGlobalTextMessageCommand({
-          id: nanoid(),
-          sendTime: Date.now(),
-          body: starter,
-          atUsers: []
-        })
-      )
-    } else {
-      send(chatRoomDomain.command.SendTextMessageCommand(starter))
-    }
-
-    scrollChatToBottom()
-    window.requestAnimationFrame(() => {
-      scrollChatToBottom()
-    })
-
-    const root = getRootNode()
-    const input = root.querySelector<HTMLTextAreaElement>('[data-ghostchat-message-input="true"]')
-    if (!input) return
-    input.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-      block: 'center'
-    })
-    input.focus()
-    const cursor = input.value?.length ?? 0
-    input.setSelectionRange(cursor, cursor)
-  }, [chatRoomDomain, isGlobalScope, scrollChatToBottom, send, virtualRoomDomain])
+  const handleUseStarter = () => {
+    let index = Math.floor(Math.random() * CONVERSATION_STARTERS.length)
+    if (index === lastStarterIndexRef.current) index = (index + 1) % CONVERSATION_STARTERS.length
+    lastStarterIndexRef.current = index
+    onUseStarter(CONVERSATION_STARTERS[index]!)
+  }
 
   const handleJoinGlobalLobby = () => {
     send(chatRoomDomain.command.RouteToRoomCommand(GLOBAL_LOBBY_ROOM_ID))
@@ -323,6 +279,52 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }
     event.preventDefault()
     onTabChange(next)
     getRootNode().querySelector<HTMLButtonElement>(`#ghostchat-tab-${next}`)?.focus()
+  }
+
+  const renderMessage = (message: (typeof messageList)[number], index: number) => {
+    if (message.type === MessageType.Normal) {
+      const previous = messageList[index - 1]
+      const grouped =
+        previous?.type === MessageType.Normal &&
+        previous.userId === message.userId &&
+        previous.username === message.username &&
+        (previous.roomScope ?? 'local') === (message.roomScope ?? 'local') &&
+        previous.fromInfo?.origin === message.fromInfo?.origin &&
+        message.sendTime - previous.sendTime <= MESSAGE_GROUP_GAP_MS
+
+      return (
+        <MessageItem
+          key={message.id}
+          data={message}
+          grouped={grouped}
+          index={index}
+          like={message.like}
+          hate={message.hate}
+          isOwnMessage={message.userId === userInfo?.id}
+          showSourceInfo={roomScope === 'global' || message.roomScope === 'global'}
+          onLikeChange={
+            roomScope === 'local' && message.roomScope !== 'global' ? () => handleLikeChange(message.id) : undefined
+          }
+          onHateChange={
+            roomScope === 'local' && message.roomScope !== 'global' ? () => handleHateChange(message.id) : undefined
+          }
+          onReply={() => {
+            handleReplyTarget(message)
+            focusComposer()
+          }}
+          onReplyNavigate={message.reply && messageIndices.has(message.reply.id) ? handleReplyNavigate : undefined}
+          className="motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in-0"
+        />
+      )
+    } else {
+      return (
+        <PromptItem
+          key={message.id}
+          data={message}
+          className={`${index === 0 ? 'pt-4' : ''} ${index === messageList.length - 1 ? 'pb-4' : ''}`}
+        />
+      )
+    }
   }
 
   return (
@@ -391,74 +393,40 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }
             {historyStatus}
           </p>
         )}
-        <MessageList key={`history:${isGlobalScope ? 'global' : activeLocalRoomId}`} messageCount={messageList.length}>
-          {ENABLE_GHOST_TOWN_CTA && isEmptyRoom && !historyStatus && (
-            <GhostTownCtaPanel
-              connected={connection === 'peer-ready'}
-              waiting={connection === 'joined'}
-              isGlobal={isGlobalScope}
-              onWrite={focusComposer}
-              onSendStarter={handleStartFirstMessage}
-              onDiscover={() => {
-                setFilter('rooms')
-                onTabChange('discover')
-                window.requestAnimationFrame(() =>
-                  getRootNode().querySelector<HTMLButtonElement>('#ghostchat-tab-discover')?.focus()
-                )
-              }}
-              onJoinGlobal={handleJoinGlobalLobby}
-            />
-          )}
-          {messageList.map((message, index) => {
-            if (message.type === MessageType.Normal) {
-              const previous = messageList[index - 1]
-              const grouped =
-                previous?.type === MessageType.Normal &&
-                previous.userId === message.userId &&
-                previous.username === message.username &&
-                (previous.roomScope ?? 'local') === (message.roomScope ?? 'local') &&
-                previous.fromInfo?.origin === message.fromInfo?.origin &&
-                message.sendTime - previous.sendTime <= MESSAGE_GROUP_GAP_MS
-
-              return (
-                <MessageItem
-                  key={message.id}
-                  data={message}
-                  grouped={grouped}
-                  like={message.like}
-                  hate={message.hate}
-                  isOwnMessage={message.userId === userInfo?.id}
-                  showSourceInfo={roomScope === 'global' || message.roomScope === 'global'}
-                  onLikeChange={
-                    roomScope === 'local' && message.roomScope !== 'global'
-                      ? () => handleLikeChange(message.id)
-                      : undefined
-                  }
-                  onHateChange={
-                    roomScope === 'local' && message.roomScope !== 'global'
-                      ? () => handleHateChange(message.id)
-                      : undefined
-                  }
-                  onReply={() => {
-                    handleReplyTarget(message)
-                    focusComposer()
-                  }}
-                  onReplyNavigate={handleReplyNavigate}
-                  className="motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in-0"
-                />
-              )
-            } else {
-              return (
-                <PromptItem
-                  key={message.id}
-                  data={message}
-                  className={`${index === 0 ? 'pt-4' : ''} ${index === messageList.length - 1 ? 'pb-4' : ''}`}
-                />
-              )
-            }
-          })}
-          <TypingIndicator />
-        </MessageList>
+        <MessageList
+          key={`history:${isGlobalScope ? 'global' : activeLocalRoomId}`}
+          ref={listRef}
+          messages={messageList}
+          renderMessage={renderMessage}
+          footer={<TypingIndicator />}
+          empty={
+            ENABLE_GHOST_TOWN_CTA &&
+            isEmptyRoom &&
+            !historyStatus && (
+              <GhostTownCtaPanel
+                connection={connection}
+                isGlobal={isGlobalScope}
+                onWrite={focusComposer}
+                onUseStarter={handleUseStarter}
+                onDiscover={() => {
+                  setFilter('rooms')
+                  onTabChange('discover')
+                  window.requestAnimationFrame(() =>
+                    getRootNode().querySelector<HTMLButtonElement>('#ghostchat-tab-discover')?.focus()
+                  )
+                }}
+                onJoinGlobal={handleJoinGlobalLobby}
+              />
+            )
+          }
+        />
+        {!historyStatus && (
+          <DeliveryAnnouncements
+            key={roomScope === 'global' ? roomScope : activeLocalRoomId}
+            messages={messageList}
+            userId={userInfo?.id}
+          />
+        )}
         {children}
       </section>
       <section

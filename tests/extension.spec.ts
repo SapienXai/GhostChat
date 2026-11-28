@@ -1,6 +1,6 @@
 import { test, expect, chromium } from '@playwright/test'
 import type { Browser } from 'wxt/browser'
-import type { BrowserContext, CDPSession, Page } from '@playwright/test'
+import type { BrowserContext, CDPSession, Locator, Page } from '@playwright/test'
 import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
@@ -59,6 +59,7 @@ async function openProfile(
     verifyWorker?: boolean
     bfcache?: boolean
     reduceMotion?: boolean
+    hasTouch?: boolean
   } = {}
 ) {
   const profile = settings.directory ?? (await mkdtemp(join(tmpdir(), 'ghostchat-e2e-')))
@@ -94,6 +95,7 @@ async function openProfile(
       ignoreDefaultArgs: native === 'edge' ? true : ignoreDefaultArgs,
       executablePath: process.env.GHOSTCHAT_CHROMIUM_PATH,
       headless: true,
+      hasTouch: settings.hasTouch,
       reducedMotion: settings.reduceMotion ? 'reduce' : undefined,
       viewport: { width: 1120, height: 800 },
       args: [
@@ -227,6 +229,12 @@ async function openWidget(page: Page, hostname: string) {
   if (!(await page.locator('ghost-chat textarea').isVisible())) await launcher.click()
   await expect(page.locator('ghost-chat textarea')).toBeVisible()
   return performance.now() - started
+}
+
+function peerAcknowledgement(parent: Page | Locator) {
+  return parent
+    .getByRole('img', { name: 'At least one peer accepted this message.', exact: true })
+    .or(parent.getByText('Received by a peer', { exact: true }))
 }
 
 async function sendText(page: Page, message: string) {
@@ -527,7 +535,7 @@ test('independent profiles exchange 100 messages with WebRTC, isolate domain roo
         )
         .toEqual(expected)
     }
-    await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
+    await expect(peerAcknowledgement(a.page).last()).toBeVisible()
     expect((await messagesInStorage(b.options, 'room-a', globalKey)).some((body) => body === 'alice-49')).toBe(false)
 
     await b.page.reload()
@@ -669,7 +677,7 @@ test('release build exchanges a message over public Artico signaling', async () 
     await expect(a.page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
     await sendText(a.page, 'GhostChat candidate live verification')
     await expect(b.page.getByText('GhostChat candidate live verification', { exact: true })).toBeVisible()
-    await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
+    await expect(peerAcknowledgement(a.page).last()).toBeVisible()
   } finally {
     await Promise.all([a.close(), b.close()])
   }
@@ -701,7 +709,7 @@ test('bounded relay-only WebRTC with isolated TURN', async () => {
         const sendStarted = performance.now()
         await sendText(a.page, payload)
         await expect(received).toHaveCount(1)
-        await expect(sent.getByText('Received by a peer', { exact: true })).toBeVisible()
+        await expect(peerAcknowledgement(sent)).toBeVisible()
         if (impairment) {
           console.log(
             JSON.stringify({
@@ -719,9 +727,17 @@ test('bounded relay-only WebRTC with isolated TURN', async () => {
         if (impairment) {
           const elapsedMs = Math.round(performance.now() - started)
           const status = async () => {
-            for (const label of ['Received by a peer', 'Delivery unconfirmed', 'Local only', 'Sending…']) {
+            if (await peerAcknowledgement(sent).isVisible()) return 'Received by a peer'
+            for (const label of ['Delivery unconfirmed', 'Local only']) {
               if (await sent.getByText(label, { exact: true }).isVisible()) return label
             }
+            if (
+              await sent
+                .getByRole('img', { name: 'Sending…', exact: true })
+                .or(sent.getByText('Sending…', { exact: true }))
+                .isVisible()
+            )
+              return 'Sending…'
             return 'No send status'
           }
           const atDeadline = await status()
@@ -833,7 +849,7 @@ test('long-running two-profile lifecycle and message soak', async () => {
       await sendText(a.page, body)
       await expect(b.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
       const sent = a.page.locator('[data-message-id]').filter({ has: a.page.getByText(body, { exact: true }) })
-      await expect(sent.getByText('Received by a peer', { exact: true })).toBeVisible()
+      await expect(peerAcknowledgement(sent)).toBeVisible()
       const ackMs = Math.round(performance.now() - messageStarted)
       sentMessages[scope].add(body)
       const pending = a.page.getByText('Sending…', { exact: true })
@@ -1081,7 +1097,7 @@ test('exact published Chrome ZIP upgrades in place across two origins', async ()
     await sendText(a.page, nextMessage)
     const received = b.page.locator('[data-message-id]').filter({ hasText: nextMessage })
     await expect(received).toHaveCount(1)
-    await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
+    await expect(peerAcknowledgement(a.page).last()).toBeVisible()
     await received.getByRole('button', { name: /^Actions for message/ }).click()
     await b.page.getByRole('menuitemcheckbox', { name: 'Like', exact: true }).click()
     const expectNewHistory = async (options: Page) => {
@@ -1159,9 +1175,7 @@ test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
   const exchange = async (from: Page, to: Page, body: string) => {
     await sendText(from, body)
     await copy(to, body)
-    await expect(
-      from.locator('[data-message-id]').filter({ hasText: body }).getByText('Received by a peer')
-    ).toBeVisible()
+    await expect(peerAcknowledgement(from.locator('[data-message-id]').filter({ hasText: body }))).toBeVisible()
   }
   let a: Awaited<ReturnType<typeof openProfile>> | undefined
   let b: Awaited<ReturnType<typeof openProfile>> | undefined
@@ -1263,9 +1277,11 @@ test('exact release ZIPs keep legacy and v2 live rooms isolated', async () => {
       [oldProfile.page, newProfile.page].map(async (page) => {
         await openWidget(page, site + '-global')
         await page.getByRole('button', { name: /Join Global Lobby/i }).click()
-        await expect(
-          page.locator('ghost-chat textarea').and(page.getByRole('textbox', { name: /Message to Global/ }))
-        ).toBeVisible()
+        await expect(page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'true')
+        await expect(page.locator('ghost-chat textarea')).toBeVisible()
+        if (page === newProfile?.page) {
+          await expect(page.getByRole('textbox', { name: /Message to Global/ })).toBeVisible()
+        }
       })
     )
     await expect(newProfile.page.getByText(/^(?:Waiting for peers|P2P Waiting Peer)$/)).toBeVisible()
@@ -1466,7 +1482,7 @@ test('real WebRTC reachability with independent participant profiles', async () 
               .locator('[data-message-id]')
               .filter({ has: page.getByText(bodies[index], { exact: true }) })
             try {
-              await expect(message.getByText('Received by a peer', { exact: true })).toBeVisible({ timeout: 5_000 })
+              await expect(peerAcknowledgement(message)).toBeVisible({ timeout: 5_000 })
               return true
             } catch {
               return false
@@ -1944,9 +1960,33 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await room.close()
       await a.page.getByRole('tab', { name: 'Chat', exact: true }).click()
       await expect(a.page.locator('[data-message-id]')).toHaveCount(0)
-      await a.page.getByRole('button', { name: 'Send a starter' }).click()
-      await expect(a.page.locator('[data-message-id]')).toHaveCount(1)
-      await expect(a.page.locator('ghost-chat textarea')).toBeFocused()
+      const starter = a.page.getByRole('button', { name: 'Use a conversation starter' })
+      const draft = a.page.locator('ghost-chat textarea')
+      const scope = a.page.getByRole('switch', { name: /local and global/i })
+      await starter.click()
+      await expect(draft).toBeFocused()
+      await expect(draft).not.toHaveValue('')
+      const initialStarter = await draft.inputValue()
+      await expect(a.page.locator('[data-message-id]')).toHaveCount(0)
+      expect(await messagesInStorage(a.options, 'parity-empty', 'GHOST_CHAT_MESSAGE_LIST')).not.toContain(
+        initialStarter
+      )
+      await draft.fill('My draft')
+      await starter.click()
+      await expect(draft).toHaveValue(/^My draft\n\n.+/)
+      const localDraft = await draft.inputValue()
+      await a.page.getByRole('button', { name: 'Discover rooms', exact: true }).click()
+      await expect(a.page.getByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true')
+      await a.page.getByRole('tab', { name: 'Chat', exact: true }).click()
+      await expect(draft).toHaveValue(localDraft)
+      await scope.click()
+      await expect(draft).toHaveValue('')
+      await expect(a.page.getByRole('button', { name: 'Join Global lobby' })).toHaveCount(0)
+      await scope.click()
+      await expect(draft).toHaveValue(localDraft)
+      await draft.fill('My edited conversation starter')
+      await draft.press('Enter')
+      await expect(row(a.page, 'My edited conversation starter')).toHaveCount(1)
       await openWidget(a.page, 'parity-lobby')
       await a.page.getByRole('button', { name: /Join Global Lobby/i }).click()
       await expect(a.page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'true')
@@ -2208,12 +2248,11 @@ test('100 scope switches and repeated reconnects release obsolete room resources
       await sendText(a.page, payload)
       await expect(b.page.locator('[data-message-id]').getByText(payload, { exact: true })).toHaveCount(1)
       await expect(
-        a.page
-          .locator('[data-message-id]')
-          .filter({
+        peerAcknowledgement(
+          a.page.locator('[data-message-id]').filter({
             has: a.page.getByText(payload, { exact: true })
           })
-          .getByText('Received by a peer', { exact: true })
+        )
       ).toBeVisible()
     }
     await ready()
@@ -2410,7 +2449,7 @@ test('browser freeze and service worker restart preserve recovery and history', 
     await expect(a.page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
     await sendText(a.page, 'after Chromium resume')
     await expect(b.page.getByText('after Chromium resume', { exact: true })).toHaveCount(1)
-    await expect(a.page.getByText('Received by a peer').last()).toBeVisible()
+    await expect(peerAcknowledgement(a.page).last()).toBeVisible()
     await cdp.send('ServiceWorker.enable')
     await cdp.send('ServiceWorker.stopAllWorkers')
     await openWidget(a.page, 'lifecycle')
@@ -2477,5 +2516,546 @@ test('unanswered history requests show a recoverable state and retain the saved 
     ).toHaveCount(0)
   } finally {
     await Promise.all([profile.close(), signaling.close()])
+  }
+})
+
+interface EvidenceHistory {
+  scope: 'local' | 'global'
+  count: number
+  mixed: boolean
+}
+
+async function seedEvidenceHistory(options: Page, hostname: string, histories: EvidenceHistory[], authorId: string) {
+  const origin = `https://${hostname}.ghostchat-test.example`
+  const time = Date.now() - 60_000
+  const icon = (await readFile(join(extension, 'icons/icon-48.png'))).toString('base64')
+  const records = histories.map(({ scope, count, mixed }) => {
+    const messages = Array.from({ length: count }, (_, index) => {
+      const id = `fixture-${scope}-${index}`
+      const ours = index % 9 < 3 || (count === 10 && index === 8) || (count === 12 && index >= 8)
+      const author = ours ? authorId : index % 7 < 4 ? 'Noa' : 'Eli'
+      const paired = index === count - 1
+      const body =
+        mixed && index % 80 === 55
+          ? `Studio note ${scope} ${index} · reference image\n\n![Fixture icon](data:image/png;base64,${icon})`
+          : index % 7 === 2
+            ? `**Studio note ${scope} ${index}**\n\nThe draft layout is ready for review. \`variation B\` has the latest details.`
+            : `Studio note ${scope} ${index} · the sample is ready for review.`
+      return {
+        id,
+        type: 'normal',
+        userId: author,
+        username: ours ? 'Mira' : author,
+        userAvatar: '',
+        body,
+        sendTime: time - (count - index) * 3_000,
+        receiveTime: time - (count - index) * 3_000,
+        roomScope: scope,
+        ...(scope === 'global'
+          ? {
+              fromInfo: {
+                origin: 'https://studio.example',
+                hostname: 'studio.example',
+                href: 'https://studio.example',
+                title: 'Studio'
+              }
+            }
+          : {}),
+        ...(ours && scope === 'local'
+          ? {
+              delivery:
+                index === count - 2
+                  ? 'unconfirmed'
+                  : count === 12 && index === 8
+                    ? 'sending'
+                    : count === 12 && index === 9
+                      ? 'local'
+                      : 'acknowledged'
+            }
+          : {}),
+        atUsers: mixed && index % 19 === 5 ? [{ userId: authorId, username: 'Mira', positions: [[0, 4]] }] : [],
+        likeUsers: mixed && index % 11 === 2 ? [{ userId: 'Noa', username: 'Noa', userAvatar: '' }] : [],
+        hateUsers: [],
+        ...(index > 12 && (paired || (mixed && index % 17 === 0))
+          ? {
+              reply: {
+                id: `fixture-${scope}-${paired ? 2 : index - 10}`,
+                userId: authorId,
+                username: 'Mira',
+                userAvatar: '',
+                body: 'Earlier review notes'
+              }
+            }
+          : {})
+      }
+    })
+    const key = scope === 'local' ? 'GHOST_CHAT_MESSAGE_LIST' : 'GHOST_CHAT_GLOBAL_MESSAGE_LIST'
+    return { key, value: { version: 1, migrated: true, entries: messages } }
+  })
+  await options.evaluate(
+    async ({ origin, records }) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open('ghostchat')
+        request.onerror = () => reject(request.error)
+        request.onupgradeneeded = () => request.result.createObjectStore('history-v1')
+        request.onsuccess = () => {
+          const db = request.result
+          const transaction = db.transaction('history-v1', 'readwrite')
+          const store = transaction.objectStore('history-v1')
+          for (const { key, value } of records) store.put(value, `${origin}:${key}`)
+          transaction.oncomplete = () => {
+            db.close()
+            resolve()
+          }
+          transaction.onerror = () => {
+            db.close()
+            reject(transaction.error)
+          }
+        }
+      })
+    },
+    { origin, records }
+  )
+  return records.map(({ key, value }) => ({
+    key,
+    bytes: Buffer.byteLength(JSON.stringify(value)),
+    records: value.entries.length
+  }))
+}
+
+test('measure populated history in the installed extension', async () => {
+  test.skip(process.env.GHOSTCHAT_POLISH_MEASURE !== '1', 'Explicit long-history benchmark')
+  test.setTimeout(480_000)
+  const loops = Number(process.env.GHOSTCHAT_POLISH_REPEATS ?? '3')
+  const signaling = await startSignaling(port)
+  try {
+    for (const mixed of [false, true]) {
+      for (const scenario of [
+        { scope: 'local', count: 100 },
+        { scope: 'local', count: 1_000 },
+        { scope: 'local', count: 5_000 },
+        { scope: 'global', count: 100 },
+        { scope: 'global', count: 500 }
+      ] as const) {
+        for (let iteration = 1; iteration <= loops; iteration++) {
+          const name = 'evidence-user'
+          const hostname = 'history-evidence'
+          const profile = await openProfile(name, { reduceMotion: true })
+          try {
+            const fixtures = await seedEvidenceHistory(profile.options, hostname, [{ ...scenario, mixed }], name)
+            const page = profile.page
+            await page.setViewportSize({ width: 480, height: 800 })
+            await page.addInitScript(() => {
+              const stats = { sum: 0, max: 0, count: 0 }
+              Object.assign(window, { historyLongTasks: stats })
+              new PerformanceObserver((batch) => {
+                for (const { duration } of batch.getEntries()) {
+                  stats.sum += duration
+                  stats.max = Math.max(stats.max, duration)
+                  stats.count++
+                }
+              }).observe({ type: 'longtask', buffered: true })
+            })
+            const cdp = await profile.context.newCDPSession(page)
+            await cdp.send('Performance.enable')
+            const take = async () =>
+              Object.fromEntries(
+                (await cdp.send('Performance.getMetrics')).metrics
+                  .filter(({ name }) => ['Nodes', 'JSEventListeners', 'JSHeapUsedSize', 'TaskDuration'].includes(name))
+                  .map(({ name, value }) => [name, value])
+              )
+            const last = page.locator(`[data-message-id="fixture-${scenario.scope}-${scenario.count - 1}"]`)
+            const composer = page.getByRole('textbox', { name: /Message to/ })
+            const list = page.getByRole('region', { name: 'Chat history' })
+            const toggle = page.getByRole('switch', { name: /local and global/i })
+            const firstStart = performance.now()
+            await openWidget(page, hostname)
+            const composerMs = performance.now() - firstStart
+            if (scenario.scope === 'global') await toggle.click()
+            await expect(last).toBeVisible({ timeout: 45_000 })
+            const openMs = performance.now() - firstStart
+            const firstSample = await take()
+            const replyStart = performance.now()
+            await last.getByRole('button', { name: /Mira Earlier review notes/ }).click()
+            await expect(page.locator(`[data-message-id="fixture-${scenario.scope}-2"]`)).toBeInViewport()
+            const replyMs = performance.now() - replyStart
+            const scroll = await list.evaluate(async (el) => {
+              const start = performance.now()
+              let previous = start
+              let maxFrameMs = 0
+              let slowFrames = 0
+              for (let i = 0; i < 12; i++) {
+                const time = await new Promise<number>((resolve) => requestAnimationFrame(resolve))
+                maxFrameMs = Math.max(maxFrameMs, time - previous)
+                if (time - previous > 34) slowFrames++
+                previous = time
+                el.scrollTop += 180
+              }
+              return { totalMs: performance.now() - start, maxFrameMs, slowFrames }
+            })
+            const inputStart = performance.now()
+            await composer.fill('Measuring the draft')
+            const inputMs = performance.now() - inputStart
+            await composer.fill('')
+            const beforeSwitch = performance.now()
+            await toggle.click()
+            await expect(toggle).toHaveAttribute('aria-checked', String(scenario.scope === 'local'))
+            await toggle.click()
+            await expect(last).toBeVisible({ timeout: 45_000 })
+            const scopeRoundtripMs = performance.now() - beforeSwitch
+            const resizeStart = performance.now()
+            await page.setViewportSize({ width: 390, height: 800 })
+            await expect(composer).toBeInViewport()
+            await page.setViewportSize({ width: 480, height: 800 })
+            await expect(composer).toBeInViewport()
+            const resizeMs = performance.now() - resizeStart
+            const reloadStart = performance.now()
+            await page.reload({ waitUntil: 'domcontentloaded' })
+            await expect(composer).toBeVisible({ timeout: 45_000 })
+            if (scenario.scope === 'global') await toggle.click()
+            await expect(last).toBeVisible({ timeout: 45_000 })
+            const reloadMs = performance.now() - reloadStart
+            const longTasks = await page.evaluate(
+              () => (window as Window & { historyLongTasks?: unknown }).historyLongTasks
+            )
+            const normal = await take()
+            await cdp.send('HeapProfiler.collectGarbage')
+            const afterGc = await take()
+            const rendered = await page.locator('[data-message-id]').count()
+            const persisted = await historyRecords(profile.options, hostname, fixtures[0]!.key)
+            console.log(
+              'HISTORY_BENCH ' +
+                JSON.stringify({
+                  scenario,
+                  mixed,
+                  iteration,
+                  fixtureBytes: fixtures[0]!.bytes,
+                  fixtureRecords: fixtures[0]!.records,
+                  persisted: persisted.length,
+                  persistedBytes: Buffer.byteLength(JSON.stringify(persisted)),
+                  composerMs,
+                  openMs,
+                  replyMs,
+                  scroll,
+                  inputMs,
+                  scopeRoundtripMs,
+                  resizeMs,
+                  reloadMs,
+                  longTasks,
+                  rendered,
+                  firstSample,
+                  normal,
+                  afterGc,
+                  profileProcess: await processSample([profile])
+                })
+            )
+            await cdp.detach()
+          } finally {
+            await profile.close()
+          }
+        }
+      }
+    }
+  } finally {
+    await signaling.close()
+  }
+})
+
+test('capture matching final-polish browser views', async () => {
+  const phase = process.env.GHOSTCHAT_POLISH_VISUAL
+  test.skip(phase !== 'before' && phase !== 'after', 'Explicit visual evidence task')
+  test.setTimeout(150_000)
+  const folder = resolve('.output/final-polish/visuals', phase!)
+  await mkdir(folder, { recursive: true })
+  const signaling = await startSignaling(port)
+  try {
+    for (const [width, theme] of [
+      [320, 'light'],
+      [390, 'light'],
+      [480, 'dark'],
+      [1280, 'dark']
+    ] as const) {
+      const mira = await openProfile('Mira', { reduceMotion: true })
+      try {
+        const noa = await openProfile('Noa', { reduceMotion: true })
+        try {
+          await mira.options.evaluate(async (themeMode) => {
+            const api = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+            const { GHOST_CHAT_USER_INFO } = await api.storage.sync.get('GHOST_CHAT_USER_INFO')
+            await api.storage.sync.set({ GHOST_CHAT_USER_INFO: { ...GHOST_CHAT_USER_INFO!, themeMode } })
+          }, theme)
+          await mira.page.setViewportSize({ width, height: 800 })
+          const shot = (name: string) =>
+            mira.page.screenshot({ path: join(folder, `${width}-${name}.png`), animations: 'disabled' })
+          for (const profile of [mira, noa]) {
+            await profile.context.route('https://*.ghostchat-test.example/**', (route) =>
+              route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Studio notes</title>' })
+            )
+          }
+          await openWidget(mira.page, 'studio-notes')
+          await expect(mira.page.getByText('Waiting for peers', { exact: true })).toBeVisible()
+          await openWidget(noa.page, 'studio-notes')
+          await expect(mira.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+          const messageRows = (page: Page) => page.locator('[data-message-id]')
+          for (const [from, to, body] of [
+            [noa, mira, 'The studio notes are ready.'],
+            [noa, mira, 'The darker cover is my favorite.'],
+            [mira, noa, 'Agreed. Let’s use that cover.'],
+            [mira, noa, 'I’ll add the review notes today.']
+          ] as const) {
+            await sendText(from.page, body)
+            await expect(messageRows(to.page).getByText(body, { exact: true })).toBeVisible()
+          }
+          const composer = mira.page.getByRole('textbox', { name: /Message to/ })
+          await composer.fill('I’ll share the link shortly.')
+          await composer.blur()
+          await mira.page.mouse.move(2, 4)
+          await shot('active')
+          const actions = messageRows(mira.page)
+            .getByRole('button', { name: /Actions for message from Noa/ })
+            .last()
+          await actions.focus()
+          await actions.press('ArrowDown')
+          await expect(mira.page.getByRole('menuitem', { name: 'Reply' })).toBeVisible()
+          await shot('actions')
+          await mira.page.keyboard.press('Escape')
+          await composer.fill('')
+          for (const profile of [mira, noa]) {
+            await profile.page.getByRole('switch', { name: /local and global/i }).click()
+          }
+          await expect(mira.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+          await sendText(noa.page, 'The next review starts tomorrow.')
+          await expect(messageRows(mira.page).getByText('The next review starts tomorrow.')).toBeVisible()
+          await shot('global')
+          await openWidget(mira.page, 'quiet-studio')
+          await expect(mira.page.getByRole('heading', { name: 'It’s quiet here' })).toBeVisible({ timeout: 20_000 })
+          await shot('quiet')
+          await mira.page.getByRole('button', { name: /Browse rooms|Discover rooms/ }).click()
+          await expect(mira.page.getByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true')
+          await shot('discover')
+          await seedEvidenceHistory(
+            mira.options,
+            'delivery-studio',
+            [{ scope: 'local', count: 10, mixed: false }],
+            'Mira'
+          )
+          await openWidget(mira.page, 'delivery-studio')
+          await expect(mira.page.getByText('Delivery unconfirmed', { exact: true })).toBeVisible()
+          await shot('delivery')
+        } finally {
+          await noa.close()
+        }
+      } finally {
+        await mira.close()
+      }
+    }
+  } finally {
+    await signaling.close()
+  }
+})
+
+test('delivery details and message controls support pointer, touch, zoom and keyboard', async () => {
+  const signaling = await startSignaling(port)
+  try {
+    for (const hasTouch of [false, true]) {
+      const profile = await openProfile('delivery-check', { hasTouch, reduceMotion: true })
+      try {
+        const site = 'delivery-controls'
+        await seedEvidenceHistory(
+          profile.options,
+          site,
+          [{ scope: 'local', count: 12, mixed: false }],
+          'delivery-check'
+        )
+        const { page } = profile
+        await page.setViewportSize({ width: 390, height: 800 })
+        await openWidget(page, site)
+        const row = (index: number) => page.locator(`[data-message-id="fixture-local-${index}"]`)
+        await expect(row(8).getByRole('img', { name: 'Sending…' })).toBeVisible()
+        await expect(row(9).getByText('Local only', { exact: true })).toBeVisible()
+        await expect(row(10).getByText('Delivery unconfirmed', { exact: true })).toBeVisible()
+        await expect(peerAcknowledgement(row(11))).toBeVisible()
+        await expect(page.locator('[data-ghostchat-delivery-announcements]')).toBeEmpty()
+        await expect(row(11).getByText('Received by a peer', { exact: true })).toHaveCount(0)
+        const trigger = row(11).getByRole('button', { name: 'Actions for your message' })
+        if (hasTouch) {
+          await expect(trigger).toHaveCSS('opacity', '1')
+          await trigger.tap()
+        } else {
+          const bounds = await row(11).boundingBox()
+          await page.mouse.move(0, 0)
+          await expect(trigger).toHaveCSS('opacity', '0')
+          await row(11).hover()
+          await expect(trigger).toHaveCSS('opacity', '1')
+          expect(await row(11).boundingBox()).toEqual(bounds)
+          await page.mouse.move(0, 0)
+          await trigger.focus()
+          await expect(trigger).toHaveCSS('opacity', '1')
+          await trigger.press('ArrowDown')
+        }
+        const menu = page.getByRole('menu', { name: 'Actions for your message' })
+        await expect(menu).toHaveAccessibleDescription('At least one peer accepted this message.')
+        await expect(trigger).toHaveCSS('opacity', '1')
+        await menu.getByRole('menuitem', { name: 'Reply', exact: true }).focus()
+        await page.keyboard.press('Escape')
+        await expect(menu).toHaveCount(0)
+        await expect(trigger).toBeFocused()
+        if (!hasTouch) {
+          const factor = await profile.options.evaluate(async (origin) => {
+            const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+            const [tab] = await chrome.tabs.query({ url: origin + '/*' })
+            if (!tab?.id) throw new Error('Zoom test tab missing')
+            await chrome.tabs.setZoom(tab.id, 1.25)
+            return chrome.tabs.getZoom(tab.id)
+          }, `https://${site}.ghostchat-test.example`)
+          expect(factor).toBe(1.25)
+          await expect(page.getByRole('textbox', { name: /Message to delivery-controls/ })).toBeInViewport()
+          await expect(page.getByRole('button', { name: 'Site signals' })).toBeInViewport()
+        }
+      } finally {
+        await profile.close()
+      }
+    }
+  } finally {
+    await signaling.close()
+  }
+})
+
+test('long history follows new messages without losing the older reading position', async () => {
+  const signaling = await startSignaling(port)
+  const reader = await openProfile('long-reader', { reduceMotion: true })
+  const writer = await openProfile('long-writer', { reduceMotion: true })
+  try {
+    const site = 'populated-lifecycle'
+    await seedEvidenceHistory(reader.options, site, [{ scope: 'local', count: 1000, mixed: true }], 'long-reader')
+    await reader.page.setViewportSize({ width: 480, height: 800 })
+    await openWidget(reader.page, site)
+    const latest = reader.page.locator('[data-message-id="fixture-local-999"]')
+    await expect(latest).toBeInViewport()
+    const reading = reader.page.getByRole('region', { name: 'Chat history' })
+    const profileStart = await processSample([reader])
+    await openWidget(writer.page, site)
+    await expect(reader.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+    const beforeFollow = performance.now()
+    await sendText(writer.page, 'New arrival while following')
+    await expect(reader.page.getByText('New arrival while following', { exact: true })).toBeInViewport()
+    const followMs = performance.now() - beforeFollow
+    await latest.getByRole('button', { name: /Mira Earlier review notes/ }).click()
+    const old = reader.page.locator('[data-message-id="fixture-local-2"]')
+    await expect(old).toBeInViewport()
+    const offset = (await old.boundingBox())!.y
+    const beforeReading = performance.now()
+    await sendText(writer.page, 'New arrival while reading above')
+    await expect
+      .poll(async () => messagesInStorage(reader.options, site, 'GHOST_CHAT_MESSAGE_LIST'))
+      .toContain('New arrival while reading above')
+    const readingMs = performance.now() - beforeReading
+    await expect(old).toBeInViewport()
+    await expect.poll(async () => Math.abs((await old.boundingBox())!.y - offset)).toBeLessThanOrEqual(3)
+    const jump = reader.page.getByRole('button', { name: 'Latest messages', exact: true })
+    await jump.click()
+    await expect(reader.page.getByText('New arrival while reading above', { exact: true })).toBeInViewport()
+    await reader.page.setViewportSize({ width: 390, height: 800 })
+    await expect(reading).toBeInViewport()
+    await expect(reader.page.getByText('New arrival while reading above', { exact: true })).toBeInViewport()
+    for (let cycle = 0; cycle < 4; cycle++) {
+      await reader.page.getByRole('button', { name: 'Close GhostChat' }).click()
+      await expect(reading).toHaveCount(0)
+      await reader.page.getByRole('button', { name: 'Open GhostChat' }).click()
+      const scope = reader.page.getByRole('switch', { name: /local and global/i })
+      await scope.click()
+      await scope.click()
+      await expect(reader.page.getByText('New arrival while reading above', { exact: true })).toBeInViewport()
+    }
+    const extra = await reader.context.newPage()
+    await extra.goto(`https://${site}.ghostchat-test.example/extra`)
+    await extra.close()
+    await expect.poll(() => signaling.io.of('/').sockets.size).toBe(2)
+    expect(await messagesInStorage(reader.options, site, 'GHOST_CHAT_MESSAGE_LIST')).toContain(
+      'New arrival while reading above'
+    )
+    console.log(
+      'HISTORY_LIFECYCLE ' +
+        JSON.stringify({ followMs, readingMs, before: profileStart, after: await processSample([reader]) })
+    )
+  } finally {
+    await Promise.all([reader.close(), writer.close()])
+    await signaling.close()
+  }
+})
+
+test('a starter creates no message packet or notification until the user sends', async () => {
+  test.skip(process.env.GHOSTCHAT_PARITY !== '1', 'Explicit two-profile starter regression')
+  const signaling = await startSignaling(port)
+  const sender = await openProfile('starter-sender')
+  const receiver = await openProfile('starter-receiver')
+  try {
+    await receiver.options.evaluate(async () => {
+      const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+      const { GHOST_CHAT_USER_INFO } = await chrome.storage.sync.get('GHOST_CHAT_USER_INFO')
+      await chrome.storage.sync.set({
+        GHOST_CHAT_USER_INFO: { ...GHOST_CHAT_USER_INFO!, notificationEnabled: true, notificationType: 'all' }
+      })
+    })
+    const site = 'draft-preflight'
+    await openWidget(sender.page, site)
+    await expect(sender.page.getByRole('heading', { name: 'It’s quiet here' })).toBeVisible()
+    await openWidget(receiver.page, site)
+    await expect(sender.page.getByRole('heading', { name: 'Start the conversation' })).toBeVisible()
+    const session = await sender.context.newCDPSession(sender.page)
+    const contextId = await contentWorld(session, sender.extensionId)
+    await session.send('Runtime.evaluate', {
+      contextId,
+      expression: `(() => {
+        const packetBodies = [];
+        globalThis.ghostchatTestPackets = packetBodies;
+        const original = RTCDataChannel.prototype.send;
+        RTCDataChannel.prototype.send = function (value) {
+          if (typeof value === 'string') packetBodies.push(value);
+          else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+            packetBodies.push(new TextDecoder().decode(value));
+          }
+          return original.call(this, value);
+        };
+      })()`
+    })
+    const notifications = () =>
+      receiver.options.evaluate(async () => {
+        const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+        const ids = await new Promise<string[]>((resolve) => {
+          chrome.notifications.getAll((items) => resolve(Object.keys(items)))
+        })
+        return ids.filter((id) => id.startsWith('ghostchat-message:'))
+      })
+    const outgoing = async (body: string) => {
+      const result = await session.send('Runtime.evaluate', {
+        contextId,
+        returnByValue: true,
+        expression: `globalThis.ghostchatTestPackets.filter(payload => payload.includes(${JSON.stringify(body)})).length`
+      })
+      return result.result.value
+    }
+    await receiver.options.bringToFront()
+    const composer = sender.page.getByRole('textbox', { name: /Message to/ })
+    await sender.page.getByRole('button', { name: 'Use a conversation starter' }).click()
+    await expect(composer).toBeFocused()
+    const draft = await composer.inputValue()
+    expect(draft.length).toBeGreaterThan(0)
+    expect(await outgoing(draft)).toBe(0)
+    expect(await messagesInStorage(sender.options, site, 'GHOST_CHAT_MESSAGE_LIST')).not.toContain(draft)
+    expect(await notifications()).toEqual([])
+    await expect(receiver.page.locator('[data-message-id]')).toHaveCount(0)
+
+    await composer.fill('User approved the editable draft')
+    await composer.press('Enter')
+    await expect(receiver.page.locator('[data-message-id]').getByText('User approved the editable draft')).toHaveCount(
+      1
+    )
+    await expect.poll(() => outgoing('User approved the editable draft')).toBeGreaterThan(0)
+    await expect.poll(notifications).toHaveLength(1)
+    await session.detach()
+  } finally {
+    await Promise.all([sender.close(), receiver.close()])
+    await signaling.close()
   }
 })

@@ -1,55 +1,197 @@
-import type { FC, ReactNode, UIEvent } from 'react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode, Ref, UIEvent } from 'react'
+import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDownIcon } from 'lucide-react'
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
+import type { Message } from '@/domain/MessageList'
 import { Button } from '@/components/ui/button'
 
-export interface MessageListProps {
-  children?: ReactNode
-  messageCount: number
+const WINDOW_THRESHOLD = 200
+const BOTTOM_THRESHOLD = 72
+const scrollClass =
+  'h-full overflow-x-hidden overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-700 dark:focus-visible:outline-sky-300'
+const scrollProps = {
+  'data-ghostchat-message-list-scroll': 'true',
+  role: 'region',
+  'aria-label': 'Chat history',
+  tabIndex: 0
 }
 
-const MessageList: FC<MessageListProps> = ({ children, messageCount }) => {
-  const scrollRef = useRef<HTMLDivElement | null>(null)
+export interface MessageListHandle {
+  goToMessage(index: number): void
+}
+
+interface MessageListProps<T extends Message> {
+  messages: readonly T[]
+  renderMessage: (message: T, index: number) => ReactNode
+  empty?: ReactNode
+  footer?: ReactNode
+  ref?: Ref<MessageListHandle>
+}
+
+interface VisibleAnchor {
+  id: string
+  offset: number
+}
+
+function readVisibleAnchor(scroller: HTMLElement): VisibleAnchor | undefined {
+  const top = scroller.getBoundingClientRect().top
+  const rows = scroller.querySelectorAll<HTMLElement>('[data-message-id]')
+  let first = 0
+  let end = rows.length
+  while (first < end) {
+    const middle = (first + end) >>> 1
+    if (rows[middle]!.getBoundingClientRect().bottom <= top) first = middle + 1
+    else end = middle
+  }
+  const row = rows[first]
+  return row?.dataset.messageId
+    ? { id: row.dataset.messageId, offset: top - row.getBoundingClientRect().top }
+    : undefined
+}
+
+const WindowFooter = ({ context }: { context?: ReactNode }) => <div className="px-2 pb-3">{context}</div>
+const windowComponents = { Footer: WindowFooter }
+
+export default function MessageList<T extends Message>({
+  messages,
+  renderMessage,
+  empty,
+  footer,
+  ref
+}: MessageListProps<T>) {
+  const scrollRef = useRef<HTMLElement | null>(null)
+  const virtualRef = useRef<VirtuosoHandle>(null)
+  const visibleAnchor = useRef<VisibleAnchor>(undefined)
+  const lastFocused = useRef<HTMLElement>(null)
+  const followingIntent = useRef(true)
   const [followBottom, setFollowBottom] = useState(true)
+  const windowed = messages.length > WINDOW_THRESHOLD
+  const [start, setStart] = useState({ messages, index: 1_000_000 })
+
+  // Virtuoso maintains its anchor on prepends when its first item index moves with the data.
+  if (windowed && start.messages !== messages) {
+    const previousFirst = start.messages[0]?.id
+    const nextFirst = messages[0]?.id
+    const prepended = previousFirst === nextFirst ? 0 : messages.findIndex(({ id }) => id === previousFirst)
+    const trimmed = prepended === -1 ? start.messages.findIndex(({ id }) => id === nextFirst) : 0
+    setStart({ messages, index: Math.max(1, start.index - Math.max(0, prepended) + Math.max(0, trimmed)) })
+  }
+
+  const goToMessage = (index: number) => {
+    const message = messages[index]
+    if (!message) return
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    if (windowed) {
+      // A reply jump is an explicit departure from following the tail. Virtuoso's
+      // at-bottom notification can arrive after the next message has already arrived.
+      followingIntent.current = false
+      setFollowBottom(false)
+      virtualRef.current?.scrollToIndex({ index, align: 'center', behavior: 'auto' })
+      return
+    }
+    scrollRef.current
+      ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`)
+      ?.scrollIntoView({ behavior, block: 'center' })
+  }
+
+  useImperativeHandle(ref, () => ({ goToMessage }))
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget
-    setFollowBottom(el.scrollHeight - (el.scrollTop + el.clientHeight) <= 72)
+    const following = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
+    followingIntent.current = following
+    setFollowBottom(following)
+    visibleAnchor.current = following ? undefined : readVisibleAnchor(el)
   }
 
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && followBottom) el.scrollTop = el.scrollHeight
-  }, [messageCount, followBottom])
+    if (el && followBottom && !windowed) el.scrollTop = el.scrollHeight
+  }, [messages.length, followBottom, windowed])
 
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el || !followBottom) return
     const observer = new ResizeObserver(() => {
-      el.scrollTop = el.scrollHeight
+      if (windowed && followingIntent.current) virtualRef.current?.autoscrollToBottom()
+      else el.scrollTop = el.scrollHeight
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [followBottom])
+  }, [followBottom, windowed])
 
   const jumpToLatest = () => {
     scrollRef.current?.focus({ preventScroll: true })
-    setFollowBottom(true)
+    if (windowed) {
+      followingIntent.current = true
+      virtualRef.current?.scrollToIndex({ index: 'LAST', align: 'end' })
+    } else setFollowBottom(true)
   }
 
+  const anchorIndex = windowed && !followBottom ? messages.findIndex(({ id }) => id === visibleAnchor.current?.id) : -1
+
   return (
-    <div className="relative min-h-0 flex-1">
-      <div
-        ref={scrollRef}
-        data-ghostchat-message-list-scroll="true"
-        role="region"
-        aria-label="Chat history"
-        tabIndex={0}
-        onScroll={handleScroll}
-        className="h-full overflow-x-hidden overflow-y-auto overscroll-contain px-2 pb-3 pt-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-700 dark:focus-visible:outline-sky-300"
-      >
-        {children}
-      </div>
+    <div
+      className="relative min-h-0 flex-1"
+      onScrollCapture={(event) => {
+        const el = event.target
+        if (windowed && el instanceof HTMLElement && el === scrollRef.current) {
+          followingIntent.current = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
+        }
+      }}
+      onFocusCapture={(event) => {
+        if (event.target instanceof HTMLElement) lastFocused.current = event.target
+      }}
+    >
+      {windowed ? (
+        <Virtuoso<T, ReactNode>
+          {...scrollProps}
+          ref={virtualRef}
+          context={footer}
+          components={windowComponents}
+          className={scrollClass}
+          data={messages}
+          firstItemIndex={start.index}
+          initialTopMostItemIndex={
+            anchorIndex === -1
+              ? { index: 'LAST', align: 'end' }
+              : { index: anchorIndex, align: 'start', offset: visibleAnchor.current?.offset }
+          }
+          computeItemKey={(_index, message) => message.id}
+          itemContent={(index, message) => (
+            <div className="flow-root px-2">{renderMessage(message, index - start.index)}</div>
+          )}
+          scrollerRef={(node) => {
+            scrollRef.current = node instanceof HTMLElement ? node : null
+          }}
+          atBottomStateChange={setFollowBottom}
+          atBottomThreshold={BOTTOM_THRESHOLD}
+          followOutput={(atBottom) => (atBottom && followingIntent.current ? 'auto' : false)}
+          defaultItemHeight={48}
+          increaseViewportBy={180}
+          itemsRendered={() => {
+            const previous = lastFocused.current
+            if (!previous || previous.isConnected) return
+            lastFocused.current = null
+            const scroller = scrollRef.current
+            const root = scroller?.getRootNode() as Document | ShadowRoot | undefined
+            if (!root?.activeElement) scroller?.focus({ preventScroll: true })
+          }}
+        />
+      ) : (
+        <div
+          {...scrollProps}
+          ref={(el) => {
+            scrollRef.current = el
+          }}
+          onScroll={handleScroll}
+          className={`${scrollClass} px-2 pt-2 pb-3`}
+        >
+          {empty}
+          {messages.map((message, index) => renderMessage(message, index))}
+          {footer}
+        </div>
+      )}
       {!followBottom && (
         <Button
           type="button"
@@ -64,6 +206,3 @@ const MessageList: FC<MessageListProps> = ({ children, messageCount }) => {
     </div>
   )
 }
-
-MessageList.displayName = 'MessageList'
-export default MessageList

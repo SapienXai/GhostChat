@@ -13,7 +13,10 @@ const archive = resolve(`.output/ghost-chat-${version}-firefox.zip`)
 const profileRoot = await mkdtemp(join(tmpdir(), 'ghostchat-firefox-'))
 const fixtures = []
 const messaging = process.env.GHOSTCHAT_FIREFOX_MESSAGING === '1'
-const domain = `firefox-${crypto.randomUUID().slice(0, 12)}.ghostchat-test.example`
+const runId = crypto.randomUUID().slice(0, 12)
+const domain = `firefox-${runId}.ghostchat-test.example`
+const localBody = `Firefox local certification ${runId}`
+const globalBody = `Firefox global certification ${runId}`
 
 async function openFirefox(label) {
   const profile = join(profileRoot, label)
@@ -59,7 +62,9 @@ async function exchange(sender, receiver, body) {
   await textbox.fill(body)
   await textbox.press('Enter')
   await expect(receiver.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
-  await expect(sender.page.getByText('Received by a peer').last()).toBeVisible()
+  await expect(
+    sender.page.getByRole('img', { name: 'At least one peer accepted this message.', exact: true }).last()
+  ).toBeVisible()
 }
 
 try {
@@ -68,7 +73,7 @@ try {
   if (messaging) {
     const b = await openFirefox('b')
     await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
-    await exchange(a, b, 'Firefox local certification message')
+    await exchange(a, b, localBody)
     for (const peer of [a, b]) {
       await peer.page.getByRole('switch', { name: /local and global/i }).click()
       await peer.page.getByRole('button', { name: /^\d+ (?:person|people) here$/ }).click()
@@ -78,14 +83,12 @@ try {
       await peer.page.locator('ghost-chat textarea').focus()
     }
     await expect(b.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
-    await exchange(b, a, 'Firefox global certification message')
+    await exchange(b, a, globalBody)
     await a.page.reload()
     const launcher = a.page.getByRole('button', { name: /^(?:Open|Close) GhostChat$/ })
     await launcher.waitFor()
     if ((await launcher.getAttribute('aria-expanded')) === 'false') await launcher.click()
-    await expect(
-      a.page.locator('[data-message-id]').getByText('Firefox local certification message', { exact: true })
-    ).toHaveCount(1)
+    await expect(a.page.locator('[data-message-id]').getByText(localBody, { exact: true })).toHaveCount(1)
     await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     console.log(
       'Firefox setup, Local and Global messaging, acknowledgements, simulated presence, reload history and rejoin passed.'

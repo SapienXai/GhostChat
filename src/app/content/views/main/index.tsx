@@ -44,6 +44,8 @@ export interface MainProps {
   historyStatus?: string
 }
 
+const MESSAGE_GROUP_GAP_MS = 2 * 60 * 1_000
+
 const seedDomainList = seedDomains as SeedDomain[]
 const CONVERSATION_STARTERS = [
   'GM! What are we watching on this project today?',
@@ -409,10 +411,20 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }
           )}
           {messageList.map((message, index) => {
             if (message.type === MessageType.Normal) {
+              const previous = messageList[index - 1]
+              const grouped =
+                previous?.type === MessageType.Normal &&
+                previous.userId === message.userId &&
+                previous.username === message.username &&
+                (previous.roomScope ?? 'local') === (message.roomScope ?? 'local') &&
+                previous.fromInfo?.origin === message.fromInfo?.origin &&
+                message.sendTime - previous.sendTime <= MESSAGE_GROUP_GAP_MS
+
               return (
                 <MessageItem
                   key={message.id}
                   data={message}
+                  grouped={grouped}
                   like={message.like}
                   hate={message.hate}
                   isOwnMessage={message.userId === userInfo?.id}
@@ -427,7 +439,10 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }
                       ? () => handleHateChange(message.id)
                       : undefined
                   }
-                  onReply={() => handleReplyTarget(message)}
+                  onReply={() => {
+                    handleReplyTarget(message)
+                    focusComposer()
+                  }}
                   onReplyNavigate={handleReplyNavigate}
                   className="motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in-0"
                 />

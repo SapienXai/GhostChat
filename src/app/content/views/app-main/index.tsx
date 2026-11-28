@@ -51,7 +51,7 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
   const appOpenStatus = useRemeshQuery(appStatusDomain.query.OpenQuery())
   const { x, y } = useRemeshQuery(appStatusDomain.query.PositionQuery())
 
-  const { width, height } = useWindowResize()
+  const { width } = useWindowResize()
 
   const isOnRightSide = x >= width / 2 + 50
 
@@ -62,6 +62,9 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
     direction: isOnRightSide ? 'left' : 'right'
   })
 
+  // Leave room above the 56px launcher so it cannot cover the composer.
+  const launcherClearance = 60
+  const panelTop = 32
   const reduceMotion = useReducedMotion()
   const panelWidth = Math.min(size, Math.max(0, width - 16))
   const anchorX = isOnRightSide
@@ -147,12 +150,13 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
           onWheelCapture={handleWheelCapture}
           style={{
             width: panelWidth,
-            height: Math.max(0, Math.min(640, height - 52, y - 54)),
+            height: Math.max(0, Math.min(640, y - launcherClearance - panelTop)),
             left: anchorX,
-            bottom: `calc(100vh - ${y}px + 22px)`
+            top: panelTop,
+            bottom: `calc(100vh - ${y}px + ${launcherClearance}px)`
           }}
           className={cn(
-            'fixed top-8 z-infinity mt-auto flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-300 bg-slate-50 font-sans text-slate-900 shadow-[0_18px_64px_-24px_rgba(15,23,42,0.55)] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100',
+            'fixed z-infinity mt-auto flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-300 bg-slate-50 font-sans text-slate-900 shadow-[0_18px_64px_-24px_rgba(15,23,42,0.55)] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100',
             className
           )}
         >

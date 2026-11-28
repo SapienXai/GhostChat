@@ -3,7 +3,6 @@ import { type ChangeEvent, type KeyboardEvent } from 'react'
 
 import { cn } from '@/utils'
 import { Textarea } from '@/components/ui/textarea'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import LoadingIcon from '@/assets/images/loading.svg'
 
 export interface MessageInputProps {
@@ -11,6 +10,7 @@ export interface MessageInputProps {
   className?: string
   placeholder?: string
   label?: string
+  descriptionId?: string
   maxLength?: number
   preview?: boolean
   autoFocus?: boolean
@@ -34,6 +34,7 @@ const MessageInput = ({
   className,
   placeholder = 'Type your message here.',
   label,
+  descriptionId,
   maxLength = 500,
   onChange,
   onPaste,
@@ -44,43 +45,53 @@ const MessageInput = ({
   disabled,
   loading
 }: MessageInputProps & { ref?: Ref<HTMLTextAreaElement | null> }) => {
+  // Match the editor's metrics so the fallback wraps at the same columns.
+  const textMetrics =
+    'box-border min-h-9 max-h-28 min-w-0 overflow-y-auto whitespace-pre-wrap px-2.5 py-2 text-sm leading-5 [overflow-wrap:anywhere]'
+
   return (
-    <div className={cn('relative w-full', className)}>
-      <ScrollArea className="box-border max-h-40 w-full bg-transparent transition-[color,box-shadow] 2xl:max-h-52 dark:bg-transparent">
-        <Textarea
-          aria-label={label}
-          ref={ref}
-          data-ghostchat-message-input="true"
-          onPaste={onPaste}
-          onKeyDown={onKeyDown}
-          autoFocus={autoFocus}
-          maxLength={maxLength}
-          rows={3}
-          value={value}
-          spellCheck={false}
-          onCompositionStart={onCompositionStart}
-          onCompositionEnd={onCompositionEnd}
-          placeholder={placeholder}
-          onChange={onChange}
-          disabled={disabled || loading}
-          className={cn(
-            'box-border min-h-[88px] resize-none whitespace-pre-wrap border-none bg-transparent px-2.5 py-2 pr-16 pb-9 text-sm text-slate-700 [word-break:break-word] focus-visible:ring-0 dark:text-slate-100',
-            {
-              'disabled:opacity-100': loading
-            }
-          )}
-        ></Textarea>
-      </ScrollArea>
+    <div
+      className={cn(
+        'relative min-w-0 supports-[not_(field-sizing:content)]:grid supports-[not_(field-sizing:content)]:grid-cols-[minmax(0,1fr)]',
+        className
+      )}
+    >
+      {/* Use a hidden grid mirror on browsers without native textarea sizing. */}
       <div
-        className={cn('absolute right-3 top-1.5 rounded-lg text-[11px] text-slate-500 dark:text-slate-400', {
-          'opacity-50': disabled || loading
-        })}
-      >
-        {value?.length ?? 0}/{maxLength}
-      </div>
+        aria-hidden="true"
+        className={cn(
+          'invisible col-start-1 row-start-1 hidden supports-[not_(field-sizing:content)]:block after:content-[attr(data-draft)_"_"]',
+          textMetrics
+        )}
+        data-draft={value}
+      />
+      <Textarea
+        aria-label={label}
+        aria-describedby={descriptionId}
+        ref={ref}
+        data-ghostchat-message-input="true"
+        onPaste={onPaste}
+        onKeyDown={onKeyDown}
+        autoFocus={autoFocus}
+        maxLength={maxLength}
+        rows={1}
+        value={value}
+        spellCheck={false}
+        onCompositionStart={onCompositionStart}
+        onCompositionEnd={onCompositionEnd}
+        placeholder={placeholder}
+        onChange={onChange}
+        disabled={disabled || loading}
+        className={cn(
+          'col-start-1 row-start-1 block h-auto w-auto max-w-full resize-none border-0 bg-transparent text-slate-700 shadow-none focus-visible:ring-0 dark:bg-transparent dark:text-slate-100',
+          textMetrics,
+          'min-w-full md:text-sm',
+          loading && 'disabled:opacity-100'
+        )}
+      />
       {loading && (
         <div className="absolute inset-0 flex items-center justify-center text-slate-800 after:absolute after:inset-0 after:backdrop-blur-xs dark:text-slate-100">
-          <LoadingIcon className="relative z-10 size-10"></LoadingIcon>
+          <LoadingIcon className="relative z-10 size-6"></LoadingIcon>
         </div>
       )}
     </div>

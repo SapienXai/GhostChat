@@ -1,137 +1,136 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { MAX_AVATAR_SIZE } from '@/constants/config'
-import type { Message } from '@/domain/MessageList'
-import MessageListDomain, { MessageType } from '@/domain/MessageList'
 import type { UserInfo } from '@/domain/UserInfo'
 import UserInfoDomain from '@/domain/UserInfo'
-import { generateRandomAvatar, generateRandomName } from '@/utils'
-import { UserIcon } from 'lucide-react'
+import { generateRandomAvatar, generateRandomName, getTextByteSize } from '@/utils'
+import { Dice5Icon, GhostIcon } from 'lucide-react'
 import { nanoid } from 'nanoid'
-import type { FC } from 'react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useRemeshDomain, useRemeshSend } from 'remesh-react'
-import Timer from '@resreq/timer'
-import ExampleImage from '@/assets/images/example.jpg'
-import { PulsatingButton } from '@/components/magicui/pulsating-button'
-import { BlurFade } from '@/components/magicui/blur-fade'
-import { motion } from 'motion/react'
-import { WordRotate } from '@/components/magicui/word-rotate'
 
-const mockTextList = [
-  `你問我支持不支持，我說我支持`,
-  `我就明確告訴你，你們啊，我感覺你們新聞界還要學習一個，你們非常熟悉西方的那一套`,
-  `你們畢竟還 “too young”`,
-  `明白我的意思吧？`,
-  `我告訴你們我是身經百戰了，見得多了`,
-  `西方的那個國家我沒去過？`,
-  `媒體他們...你們要知道美國的華萊士，比你們不知道高到哪裏去了，我跟他談笑風生`,
-  `其實媒體呀，還是要提高自己的知識水平，識得唔識得呀？`,
-  `你們有一個好，全世界跑到什么地方，你們比其他的西方記者跑得還快`,
-  `但是呢問來問去的問題呀`,
-  `都 “too simple sometimes naive”`,
-  `懂了沒啊，識得唔識得呀？`,
-  `我很抱歉，我今天是作爲一個長者給你們講`,
-  `我不是新聞工作者，但是我見得太多了`,
-  `我有這個必要好告訴你們一點人生的經驗`,
-  `![ExampleImage](${ExampleImage})`
-]
-
-const generateUserInfo = async (): Promise<UserInfo> => {
-  return {
-    id: nanoid(),
-    name: generateRandomName(),
-    avatar: await generateRandomAvatar(MAX_AVATAR_SIZE),
-    createTime: Date.now(),
-    themeMode: 'light',
-    danmakuEnabled: true,
-    notificationEnabled: true,
-    notificationType: 'all'
-  }
-}
-
-const generateMessage = async (userInfo: UserInfo): Promise<Message> => {
-  const { name: username, avatar: userAvatar, id: userId } = userInfo
-  return {
-    id: nanoid(),
-    body: mockTextList.shift()!,
-    sendTime: Date.now(),
-    receiveTime: Date.now(),
-    type: MessageType.Normal,
-    userId,
-    username,
-    userAvatar,
-    likeUsers: mockTextList.length ? [] : [{ userId, username, userAvatar }],
-    hateUsers: [],
-    atUsers: []
-  }
-}
-
-const Setup: FC = () => {
+export default function Setup({ hostname }: { hostname: string }) {
   const send = useRemeshSend()
   const userInfoDomain = useRemeshDomain(UserInfoDomain())
-  const messageListDomain = useRemeshDomain(MessageListDomain())
-
-  const [userInfo, setUserInfo] = useState<UserInfo>()
-
-  const handleSetup = () => {
-    send(messageListDomain.command.ClearListCommand())
-    send(userInfoDomain.command.UpdateUserInfoCommand(userInfo!))
-  }
-
-  const refreshUserInfo = async () => {
-    const userInfo = await generateUserInfo()
-    setUserInfo(userInfo)
-    return userInfo
-  }
-  const createMessage = async (userInfo: UserInfo) => {
-    const message = await generateMessage(userInfo!)
-    send(messageListDomain.command.CreateItemCommand(message))
-  }
+  const [name, setName] = useState(generateRandomName)
+  const [avatar, setAvatar] = useState('')
+  const [avatarError, setAvatarError] = useState(false)
+  const [nameError, setNameError] = useState(false)
 
   useEffect(() => {
-    const timer = new Timer(
-      async () => {
-        if (timer.status !== 'stopped') {
-          await createMessage(await refreshUserInfo())
-        }
-      },
-      { interval: 2000, immediate: true, limit: mockTextList.length }
-    )
-    timer.start()
+    let current = true
+    void generateRandomAvatar(MAX_AVATAR_SIZE)
+      .then((value) => {
+        if (current) setAvatar(value)
+      })
+      .catch(() => {
+        if (current) setAvatarError(true)
+      })
     return () => {
-      timer.stop()
-      send(messageListDomain.command.ClearListCommand())
+      current = false
     }
   }, [])
 
+  const shuffleProfile = async () => {
+    setName(generateRandomName())
+    setNameError(false)
+    setAvatarError(false)
+    try {
+      setAvatar(await generateRandomAvatar(MAX_AVATAR_SIZE))
+    } catch {
+      setAvatarError(true)
+    }
+  }
+
+  const join = (event: FormEvent) => {
+    event.preventDefault()
+    const username = name.trim()
+    if (!username || getTextByteSize(username) > 20) {
+      setNameError(true)
+      return
+    }
+    const user: UserInfo = {
+      id: nanoid(),
+      name: username,
+      avatar,
+      createTime: Date.now(),
+      themeMode: 'light',
+      danmakuEnabled: true,
+      notificationEnabled: true,
+      notificationType: 'all',
+      shareDomainActivity: false
+    }
+    send(userInfoDomain.command.UpdateUserInfoCommand(user))
+  }
+
   return (
-    <div className="absolute inset-0 z-50 flex rounded-xl bg-black/10 shadow-2xl  backdrop-blur-sm">
-      <div className="m-auto flex flex-col items-center justify-center gap-y-8 pb-40 drop-shadow-lg">
-        <BlurFade key={userInfo?.avatar} inView>
-          <Avatar className="size-24 cursor-pointer border-4 border-white ">
-            <AvatarImage src={userInfo?.avatar} className="size-full" alt="avatar" />
-            <AvatarFallback>
-              <UserIcon size={30} className="text-slate-400" />
-            </AvatarFallback>
-          </Avatar>
-        </BlurFade>
-        <div className="flex items-center" key={userInfo?.name}>
-          <motion.div
-            className="text-2xl font-bold text-primary"
-            initial={{ x: -10, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            transition={{ duration: 0.5 }}
-          >
-            @
-          </motion.div>
-          <WordRotate className="text-2xl font-bold text-primary" words={[`${userInfo?.name || ''.padEnd(10, ' ')}`]} />
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <form onSubmit={join} className="mx-auto flex min-h-full max-w-[360px] flex-col justify-center gap-5 p-5">
+        <div>
+          <div className="mb-4 grid size-9 place-items-center rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+            <GhostIcon className="size-5" aria-hidden="true" />
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight">Chat on this site</h1>
+          <p className="mt-1 break-all text-xs font-medium text-sky-800 dark:text-sky-300">{hostname}</p>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+            Pick a public name and join this site’s room.
+          </p>
         </div>
-        <PulsatingButton onClick={handleSetup}>Start chatting</PulsatingButton>
-      </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+          <label className="mb-2 block text-xs font-medium" htmlFor="ghostchat-setup-name">
+            Display name
+          </label>
+          <div className="flex items-center gap-2">
+            <Avatar className="size-9 shrink-0 bg-sky-100 dark:bg-sky-950">
+              <AvatarImage src={avatar || undefined} alt="avatar" />
+              <AvatarFallback>{name.trim().at(0) || <GhostIcon className="size-4" />}</AvatarFallback>
+            </Avatar>
+            <Input
+              id="ghostchat-setup-name"
+              className="min-w-0 flex-1"
+              value={name}
+              maxLength={20}
+              aria-invalid={nameError}
+              aria-describedby={nameError ? 'ghostchat-setup-error' : undefined}
+              onChange={(event) => {
+                setName(event.target.value)
+                setNameError(false)
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="size-9"
+              aria-label="Randomize name and avatar"
+              onClick={shuffleProfile}
+            >
+              <Dice5Icon aria-hidden="true" />
+            </Button>
+          </div>
+          {nameError && (
+            <p id="ghostchat-setup-error" className="mt-2 text-xs text-rose-700 dark:text-rose-300">
+              Use a name between 1 and 20 bytes.
+            </p>
+          )}
+          {avatarError && (
+            <p role="status" className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+              Using your initial as an avatar. You can try again or edit it in Settings.
+            </p>
+          )}
+        </div>
+        <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          People in the room can see your name, avatar and messages. Direct connections may reveal your network address
+          to peers. Sharing site activity in Global is off by default.
+        </p>
+        <Button
+          type="submit"
+          className="h-10 bg-sky-800 text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
+        >
+          Join Local chat
+        </Button>
+      </form>
     </div>
   )
 }
-
-Setup.displayName = 'Setup'
-
-export default Setup

@@ -70,25 +70,25 @@ const MessageItem: FC<MessageItemProps> = (props) => {
       data-index={props.index}
       data-message-id={props.data.id}
       className={cn(
-        'mx-2 mb-2 flex first:mt-2 last:mb-2',
+        'group/message mx-1 mb-2 flex first:mt-2 last:mb-2',
         props.isOwnMessage ? 'justify-end' : 'justify-start',
         props.className
       )}
     >
-      <div className={cn('flex max-w-[88%] items-end gap-x-2', props.isOwnMessage && 'flex-row-reverse')}>
-        <Avatar className="mb-1 border border-white/40 shadow-sm dark:border-white/10">
+      <div className={cn('flex min-w-0 max-w-[94%] items-end gap-x-2', props.isOwnMessage && 'flex-row-reverse')}>
+        <Avatar className="mb-1 size-7 shrink-0 border border-slate-200 dark:border-slate-700">
           <AvatarImage src={props.data.userAvatar} className="size-full" alt="avatar" />
           <AvatarFallback>{avatarFallback}</AvatarFallback>
         </Avatar>
         <div
           className={cn(
-            'box-border overflow-hidden rounded-2xl px-3 py-2 shadow-sm backdrop-blur-md',
+            'box-border min-w-0 overflow-hidden rounded-xl px-2.5 py-2',
             props.isOwnMessage
-              ? 'rounded-br-md border border-slate-300/70 bg-slate-100/95 text-slate-900 dark:border-slate-500/40 dark:bg-slate-700/65 dark:text-slate-50'
-              : 'rounded-bl-md border border-white/40 bg-white/70 text-slate-800 dark:border-white/10 dark:bg-slate-800/60 dark:text-slate-50'
+              ? 'rounded-br-sm border border-sky-200 bg-sky-50 text-slate-900 dark:border-sky-900 dark:bg-sky-950 dark:text-slate-50'
+              : 'rounded-bl-sm border border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50'
           )}
         >
-          <div className="grid grid-cols-[1fr_auto] items-center gap-x-2 leading-none">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 leading-none">
             <div
               className={cn(
                 'truncate text-sm font-semibold',
@@ -112,7 +112,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                 href={sourceHref}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="inline-flex items-center gap-x-1 hover:underline"
+                className="inline-flex min-w-0 items-center gap-x-1 hover:underline"
               >
                 <span className="truncate">{sourceHostname}</span>
                 <ExternalLinkIcon size={10} />
@@ -141,11 +141,15 @@ const MessageItem: FC<MessageItemProps> = (props) => {
               <div className="truncate text-slate-600 dark:text-slate-300">{replyBody}</div>
             </button>
           )}
-          <div className="pb-2 pt-1">
+          <div className="pb-1 pt-1 [overflow-wrap:anywhere]">
             <Markdown>{content}</Markdown>
           </div>
           {props.isOwnMessage && props.data.delivery && (
-            <p className="mb-1 text-[10px] text-slate-600 dark:text-slate-200" aria-live="polite">
+            <p
+              className="mb-1 text-[10px] text-slate-600 dark:text-slate-200"
+              aria-live="polite"
+              title={props.data.delivery === 'acknowledged' ? 'At least one peer accepted the message.' : undefined}
+            >
               {
                 {
                   sending: 'Sending…',
@@ -159,7 +163,10 @@ const MessageItem: FC<MessageItemProps> = (props) => {
           {(canReact || canReply) && (
             <div
               className={cn(
-                'flex items-center gap-x-2 leading-none',
+                'flex items-center gap-x-1 leading-none',
+                !props.data.likeUsers?.length &&
+                  !props.data.hateUsers?.length &&
+                  '[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover/message:opacity-100 group-focus-within/message:opacity-100',
                 props.isOwnMessage ? 'justify-end' : 'justify-start'
               )}
             >
@@ -176,6 +183,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
               {canReact && (
                 <>
                   <LikeButton
+                    label="Like"
                     checked={props.like}
                     onChange={(checked) => handleLikeChange(checked)}
                     count={Array.isArray(props.data.likeUsers) ? props.data.likeUsers.length : 0}
@@ -185,6 +193,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                     </LikeButton.Icon>
                   </LikeButton>
                   <LikeButton
+                    label="Dislike"
                     checked={props.hate}
                     onChange={(checked) => handleHateChange(checked)}
                     count={Array.isArray(props.data.hateUsers) ? props.data.hateUsers.length : 0}

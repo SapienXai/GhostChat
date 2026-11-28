@@ -1,4 +1,5 @@
-import { type FC, useCallback, useEffect, useMemo, useRef } from 'react'
+import { type FC, type KeyboardEvent, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { CompassIcon, MessageCircleIcon } from 'lucide-react'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import { Button } from '@/components/ui/button'
 
@@ -11,7 +12,7 @@ import ChatRoomDomain from '@/domain/ChatRoom'
 import MessageListDomain, { type NormalMessage, MessageType } from '@/domain/MessageList'
 import VirtualRoomDomain from '@/domain/VirtualRoom'
 import Leaderboard from './leaderboard'
-import LeaderboardFooter from './leaderboard-footer'
+import DiscoverRooms from './discover-rooms'
 import GhostTownCtaPanel from './ghost-town-cta-panel'
 import { selectSuggestedRooms, type SeedDomain } from './suggested-rooms'
 import { buildSuggestedRoomSignals } from './suggested-room-signals'
@@ -24,12 +25,23 @@ import { GLOBAL_LOBBY_ROOM_ID, createDomainRoomId, normalizeRoomHostname } from 
 import seedDomains from '@/data/seedDomains.json'
 import { nanoid } from 'nanoid'
 
-export type MainTab = 'chat' | 'trending' | 'new-rising'
+export type MainTab = 'chat' | 'discover'
+type DiscoverFilter = 'rooms' | 'trending' | 'new-rising'
+const tabs = [
+  { value: 'chat', label: 'Chat', Icon: MessageCircleIcon },
+  { value: 'discover', label: 'Discover', Icon: CompassIcon }
+] as const
+const filters = [
+  { value: 'rooms', label: 'Rooms' },
+  { value: 'trending', label: 'Trending' },
+  { value: 'new-rising', label: 'New & Rising' }
+] as const
 
 export interface MainProps {
   activeTab: MainTab
   onTabChange: (tab: MainTab) => void
-  leaderboardEnabled?: boolean
+  children: ReactNode
+  historyStatus?: string
 }
 
 const seedDomainList = seedDomains as SeedDomain[]
@@ -46,14 +58,16 @@ const CONVERSATION_STARTERS = [
   'One alpha, one warning. Go.'
 ] as const
 
-const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true }) => {
+const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus }) => {
+  const [filter, setFilter] = useState<DiscoverFilter>('rooms')
   const send = useRemeshSend()
   const messageListDomain = useRemeshDomain(MessageListDomain())
   const chatRoomDomain = useRemeshDomain(ChatRoomDomain())
   const virtualRoomDomain = useRemeshDomain(VirtualRoomDomain())
   const userInfoDomain = useRemeshDomain(UserInfoDomain())
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
-  const chatUserList = useRemeshQuery(chatRoomDomain.query.UserListQuery())
+  const localConnection = useRemeshQuery(chatRoomDomain.query.ConnectionStateQuery())
+  const globalConnection = useRemeshQuery(virtualRoomDomain.query.ConnectionStateQuery())
   const virtualUserList = useRemeshQuery(virtualRoomDomain.query.UserListQuery())
   const globalTextMessageList = useRemeshQuery(virtualRoomDomain.query.GlobalTextMessageListQuery())
   const siteStats = useRemeshQuery(virtualRoomDomain.query.SiteStatsQuery())
@@ -194,7 +208,10 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
       root.querySelector<HTMLElement>(`#gc-msg-${messageId}`) ??
       root.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
     if (!target) return
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    target.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'center'
+    })
   }
   const scrollChatToBottom = useCallback(() => {
     const root = getRootNode()
@@ -203,9 +220,8 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
     scrollContainer.scrollTo({ top: scrollContainer.scrollHeight, behavior: 'smooth' })
   }, [])
   const isGlobalScope = roomScope === 'global'
-  const humansCount = isGlobalScope ? virtualUserList.length : chatUserList.length
-  const messageCount = messageList.length
-  const isEmptyRoom = messageCount === 0 || humansCount <= 1
+  const connection = isGlobalScope ? globalConnection : localConnection
+  const isEmptyRoom = !messageList.some((message) => message.type === MessageType.Normal)
   const lastStarterIndexRef = useRef(-1)
 
   const suggestedRooms = useMemo(
@@ -270,39 +286,68 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
     const root = getRootNode()
     const input = root.querySelector<HTMLTextAreaElement>('[data-ghostchat-message-input="true"]')
     if (!input) return
-    input.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    input.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      block: 'center'
+    })
     input.focus()
     const cursor = input.value?.length ?? 0
     input.setSelectionRange(cursor, cursor)
   }, [chatRoomDomain, isGlobalScope, scrollChatToBottom, send, virtualRoomDomain])
 
-  const handleJoinGlobalLobby = useCallback(() => {
+  const handleJoinGlobalLobby = () => {
     send(chatRoomDomain.command.RouteToRoomCommand(GLOBAL_LOBBY_ROOM_ID))
     onTabChange('chat')
-    scrollChatToBottom()
-    window.requestAnimationFrame(() => {
-      scrollChatToBottom()
-    })
-    window.setTimeout(() => {
-      scrollChatToBottom()
-    }, 120)
-  }, [chatRoomDomain, onTabChange, scrollChatToBottom, send])
+  }
 
-  const handleJoinSuggestedRoom = useCallback((hostname: string) => {
+  const handleJoinSuggestedRoom = (hostname: string) => {
     const normalizedHostname = normalizeRoomHostname(hostname)
     if (!normalizedHostname) return
     window.open(`https://${normalizedHostname}`, '_blank', 'noopener,noreferrer')
-  }, [])
+  }
 
-  useEffect(() => {
-    if (!leaderboardEnabled && activeTab !== 'chat') {
-      onTabChange('chat')
-    }
-  }, [leaderboardEnabled, activeTab, onTabChange])
+  const focusComposer = () => {
+    getRootNode().querySelector<HTMLTextAreaElement>('[data-ghostchat-message-input="true"]')?.focus()
+  }
+
+  const changeTabByKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const next = {
+      ArrowRight: activeTab === 'chat' ? 'discover' : 'chat',
+      ArrowLeft: activeTab === 'chat' ? 'discover' : 'chat',
+      Home: 'chat',
+      End: 'discover'
+    }[event.key] as MainTab | undefined
+    if (!next) return
+    event.preventDefault()
+    onTabChange(next)
+    getRootNode().querySelector<HTMLButtonElement>(`#ghostchat-tab-${next}`)?.focus()
+  }
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr] overflow-hidden">
-      <div className="mx-3 mt-2 grid grid-cols-3 gap-1 rounded-xl border border-white/45 bg-white/55 p-1 shadow-sm backdrop-blur-xl dark:border-white/10 dark:bg-slate-900/55">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900">
+        <div role="tablist" aria-label="GhostChat" className="flex min-w-0 gap-1">
+          {tabs.map(({ value, label, Icon }) => (
+            <Button
+              key={value}
+              id={`ghostchat-tab-${value}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === value}
+              aria-controls={`ghostchat-view-${value}`}
+              tabIndex={activeTab === value ? 0 : -1}
+              variant="ghost"
+              className={cn(
+                'h-10 shrink rounded-none border-b-2 border-transparent px-2 text-xs text-slate-600 dark:text-slate-300',
+                activeTab === value && 'border-sky-700 text-sky-900 dark:border-sky-300 dark:text-sky-200'
+              )}
+              onKeyDown={changeTabByKey}
+              onClick={() => onTabChange(value)}
+            >
+              <Icon data-icon="inline-start" aria-hidden="true" /> {label}
+            </Button>
+          ))}
+        </div>
         <button
           type="button"
           role="switch"
@@ -312,62 +357,54 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
             onTabChange('chat')
             handleScopeChange(isGlobalScope ? 'local' : 'global')
           }}
-          className="relative grid h-8 grid-cols-2 items-center rounded-lg border border-white/40 bg-white/70 px-1 shadow-sm backdrop-blur-md transition-colors hover:bg-white/85 dark:border-white/10 dark:bg-slate-800/65 dark:hover:bg-slate-800/80"
+          className="grid h-7 shrink-0 grid-cols-2 items-center rounded-md bg-slate-100 p-0.5 text-[11px] font-medium text-slate-600 focus-visible:outline-2 focus-visible:outline-sky-700 dark:bg-slate-800 dark:text-slate-300 dark:focus-visible:outline-sky-300"
         >
           <span
             className={cn(
-              'absolute inset-y-1 left-1 z-0 w-[calc(50%-0.25rem)] rounded-md bg-white/95 shadow-sm transition-transform duration-300 ease-out dark:bg-slate-700/90',
-              isGlobalScope && 'translate-x-full'
+              'px-1.5 py-0.5',
+              !isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
             )}
           >
-            <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-slate-700 dark:text-slate-100">
-              {isGlobalScope ? 'Global' : 'Local'}
-            </span>
+            Local
           </span>
           <span
             className={cn(
-              'relative z-10 text-center text-[11px] font-medium text-slate-500 transition-colors dark:text-slate-300',
-              isGlobalScope ? 'col-start-1' : 'col-start-2'
+              'px-1.5 py-0.5',
+              isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
             )}
           >
-            {isGlobalScope ? 'Local' : 'Global'}
+            Global
           </span>
         </button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => onTabChange('trending')}
-          disabled={!leaderboardEnabled}
-          className={cn(
-            'h-8 rounded-lg text-xs font-medium text-slate-600 transition-colors dark:text-slate-200',
-            activeTab === 'trending' && 'bg-white/85 text-slate-900 shadow-sm dark:bg-slate-800/80 dark:text-white'
-          )}
-        >
-          Trending
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => onTabChange('new-rising')}
-          disabled={!leaderboardEnabled}
-          className={cn(
-            'h-8 rounded-lg text-xs font-medium text-slate-600 transition-colors dark:text-slate-200',
-            activeTab === 'new-rising' && 'bg-white/85 text-slate-900 shadow-sm dark:bg-slate-800/80 dark:text-white'
-          )}
-        >
-          New & Rising
-        </Button>
       </div>
-
-      {activeTab === 'chat' ? (
-        <MessageList messageCount={messageList.length}>
-          {ENABLE_GHOST_TOWN_CTA && isEmptyRoom && (
+      <section
+        id="ghostchat-view-chat"
+        role="tabpanel"
+        aria-labelledby="ghostchat-tab-chat"
+        hidden={activeTab !== 'chat'}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {historyStatus && (
+          <p role="status" className="shrink-0 px-3 py-1 text-xs text-slate-600 dark:text-slate-300">
+            {historyStatus}
+          </p>
+        )}
+        <MessageList key={`history:${isGlobalScope ? 'global' : activeLocalRoomId}`} messageCount={messageList.length}>
+          {ENABLE_GHOST_TOWN_CTA && isEmptyRoom && !historyStatus && (
             <GhostTownCtaPanel
-              suggestedRooms={suggestedRoomsWithSignals}
-              activeRooms={activeRooms}
-              onStartFirstMessage={handleStartFirstMessage}
-              onJoinGlobalLobby={handleJoinGlobalLobby}
-              onJoinSuggestedRoom={handleJoinSuggestedRoom}
+              connected={connection === 'peer-ready'}
+              waiting={connection === 'joined'}
+              isGlobal={isGlobalScope}
+              onWrite={focusComposer}
+              onSendStarter={handleStartFirstMessage}
+              onDiscover={() => {
+                setFilter('rooms')
+                onTabChange('discover')
+                window.requestAnimationFrame(() =>
+                  getRootNode().querySelector<HTMLButtonElement>('#ghostchat-tab-discover')?.focus()
+                )
+              }}
+              onJoinGlobal={handleJoinGlobalLobby}
             />
           )}
           {messageList.map((message, index) => {
@@ -392,7 +429,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
                   }
                   onReply={() => handleReplyTarget(message)}
                   onReplyNavigate={handleReplyNavigate}
-                  className="duration-300 animate-in fade-in-0"
+                  className="motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in-0"
                 />
               )
             } else {
@@ -407,16 +444,47 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, leaderboardEnabled = true
           })}
           <TypingIndicator />
         </MessageList>
-      ) : (
-        <div className="grid min-h-0 grid-rows-[minmax(0,1fr)_auto]">
-          <div className="min-h-0 px-3 pt-2">
-            <Leaderboard siteStats={siteStats} mode={activeTab === 'trending' ? 'trending' : 'new-rising'} />
-          </div>
-          <div className="px-3 pb-3 pt-2">
-            <LeaderboardFooter />
-          </div>
-        </div>
-      )}
+        {children}
+      </section>
+      <section
+        id="ghostchat-view-discover"
+        role="tabpanel"
+        aria-labelledby="ghostchat-tab-discover"
+        hidden={activeTab !== 'discover'}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {activeTab === 'discover' && (
+          <>
+            <div role="group" aria-label="Discovery filter" className="flex shrink-0 flex-wrap gap-1 px-3 pb-1 pt-3">
+              {filters.map(({ value, label }) => (
+                <Button
+                  key={value}
+                  type="button"
+                  aria-pressed={filter === value}
+                  size="xs"
+                  variant={filter === value ? 'secondary' : 'ghost'}
+                  className="h-7 text-xs"
+                  onClick={() => setFilter(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <p className="px-4 pt-1 text-xs text-slate-600 dark:text-slate-300">
+              Sites open in a new tab. Return to this page for your current chat.
+            </p>
+            {filter === 'rooms' ? (
+              <DiscoverRooms
+                activeRooms={activeRooms}
+                suggestedRooms={suggestedRoomsWithSignals}
+                onOpen={handleJoinSuggestedRoom}
+              />
+            ) : (
+              <Leaderboard siteStats={siteStats} mode={filter} />
+            )}
+          </>
+        )}
+      </section>
     </div>
   )
 }

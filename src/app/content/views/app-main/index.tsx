@@ -1,6 +1,6 @@
-import { type ReactNode, type FC, useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react'
+import { type ReactNode, type FC, useEffect, useRef, type WheelEvent as ReactWheelEvent } from 'react'
 import useResizable from '@/hooks/useResizable'
-import { motion, AnimatePresence } from 'motion/react'
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import AppStatusDomain from '@/domain/AppStatus'
 import { useRemeshDomain, useRemeshQuery } from 'remesh-react'
 import { cn } from '@/utils'
@@ -51,7 +51,7 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
   const appOpenStatus = useRemeshQuery(appStatusDomain.query.OpenQuery())
   const { x, y } = useRemeshQuery(appStatusDomain.query.PositionQuery())
 
-  const { width } = useWindowResize()
+  const { width, height } = useWindowResize()
 
   const isOnRightSide = x >= width / 2 + 50
 
@@ -62,7 +62,11 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
     direction: isOnRightSide ? 'left' : 'right'
   })
 
-  const [isAnimationComplete, setAnimationComplete] = useState(false)
+  const reduceMotion = useReducedMotion()
+  const panelWidth = Math.min(size, Math.max(0, width - 16))
+  const anchorX = isOnRightSide
+    ? Math.max(panelWidth + 8, Math.min(x, width - 8))
+    : Math.max(8, Math.min(x, width - panelWidth - 8))
   const containerRef = useRef<HTMLDivElement | null>(null)
   const handleWheelCapture = (event: ReactWheelEvent<HTMLDivElement>) => {
     const container = event.currentTarget
@@ -133,22 +137,23 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
       {appOpenStatus && (
         <motion.div
           ref={containerRef}
-          initial={{ opacity: 0, y: 10, x: isOnRightSide ? '-100%' : '0' }}
+          aria-label="GhostChat panel"
+          role="region"
+          data-ghostchat-panel="true"
+          initial={reduceMotion ? false : { opacity: 0, y: 6, x: isOnRightSide ? '-100%' : '0' }}
           animate={{ opacity: 1, y: 0, x: isOnRightSide ? '-100%' : '0' }}
           exit={{ opacity: 0, y: 10 }}
-          transition={{ duration: 0.28, ease: 'easeOut' }}
-          onAnimationEnd={() => setAnimationComplete(true)}
-          onAnimationStart={() => setAnimationComplete(false)}
+          transition={{ duration: reduceMotion ? 0 : 0.18, ease: 'easeOut' }}
           onWheelCapture={handleWheelCapture}
           style={{
-            width: `min(${size}px, calc(100vw - 16px))`,
-            left: width < 450 ? (isOnRightSide ? 'calc(100vw - 8px)' : '8px') : `${x}px`,
+            width: panelWidth,
+            height: Math.max(0, Math.min(640, height - 52, y - 54)),
+            left: anchorX,
             bottom: `calc(100vh - ${y}px + 22px)`
           }}
           className={cn(
-            `fixed inset-y-10 right-10 z-infinity mb-0 mt-auto box-border grid max-h-[min(calc(100vh_-60px),_1000px)] min-h-[min(375px,calc(100vh_-60px))] grid-flow-col grid-cols-1 grid-rows-[auto_1fr_auto] overflow-hidden rounded-2xl border border-slate-200/90 bg-[#dbe3ea] font-sans shadow-[0_24px_90px_-38px_rgba(15,23,42,0.9)] dark:border-slate-600/90 dark:bg-gradient-to-br dark:from-[#0d1422] dark:via-[#111a2a] dark:to-[#172235]`,
-            className,
-            { 'transition-transform': isAnimationComplete }
+            'fixed top-8 z-infinity mt-auto flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-300 bg-slate-50 font-sans text-slate-900 shadow-[0_18px_64px_-24px_rgba(15,23,42,0.55)] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100',
+            className
           )}
         >
           {children}

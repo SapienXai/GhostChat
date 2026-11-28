@@ -43,7 +43,9 @@ jobs:
           pnpm release:build-all
           mkdir -p .output/rc-chrome .output/rc-tls .output/certification
           pnpm release:verify-local | tee .output/certification/package-checksums.txt
-          unzip -q .output/ghost-chat-0.7.0-chrome.zip -d .output/rc-chrome
+          candidate_archive=".output/ghost-chat-$(node -p 'require("./package.json").version')-chrome.zip"
+          unzip -q "$candidate_archive" -d .output/rc-chrome
+          echo "GHOSTCHAT_CANDIDATE_ZIP=$candidate_archive" >> "$GITHUB_ENV"
           openssl req -new -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=0.artico.dev \
             -addext subjectAltName=DNS:0.artico.dev -keyout "$GHOSTCHAT_FIXTURE_TLS_KEY" \
             -out "$GHOSTCHAT_FIXTURE_TLS_CERT"
@@ -52,7 +54,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GHOSTCHAT_LEGACY_ZIP: .output/ghost-chat-0.6.4-chrome.zip
-          GHOSTCHAT_CANDIDATE_ZIP: .output/ghost-chat-0.7.0-chrome.zip
         run: |
           gh release download v0.6.4 --pattern ghost-chat-0.6.4-chrome.zip --dir .output
           pnpm exec playwright test -g 'exact (published|release ZIPs)' --repeat-each=3

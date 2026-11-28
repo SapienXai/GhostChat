@@ -188,22 +188,25 @@ const VersionLink: FC = () => {
   }
 
   return (
-    <div className="fixed right-4 top-2 flex items-center gap-2">
-      <Button size="lg" variant="ghost" className="rounded-full px-3 text-base font-medium text-primary">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button asChild size="sm" variant="ghost" className="px-2 text-xs font-medium">
         <Link href="https://github.com/SapienXai/GhostChat">Version: v{installedVersion}</Link>
       </Button>
       {updateState === 'updateAvailable' && availableVersion && (
-        <span className="rounded-full bg-emerald-600 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-white">
+        <span role="status" className="rounded-full bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white">
           Update v{availableVersion}
         </span>
       )}
       {updateState === 'upToDate' && (
-        <span className="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-700 dark:bg-slate-700 dark:text-slate-100">
+        <span
+          role="status"
+          className="rounded-full bg-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-100"
+        >
           You are up to date
         </span>
       )}
       {updateState === 'error' && (
-        <span className="rounded-full bg-rose-600 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-white">
+        <span role="status" className="rounded-full bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white">
           Update check failed
         </span>
       )}
@@ -211,6 +214,7 @@ const VersionLink: FC = () => {
         size="sm"
         variant="outline"
         className="rounded-full px-3 text-xs font-medium"
+        disabled={updateState === 'checking'}
         onClick={() => {
           void checkUpdates()
         }}
@@ -218,7 +222,7 @@ const VersionLink: FC = () => {
         {updateState === 'checking' ? 'Checking...' : 'Check update'}
       </Button>
       {updateState === 'updateAvailable' && (
-        <Button size="sm" className="rounded-full px-3 text-xs font-medium">
+        <Button asChild size="sm" className="rounded-full px-3 text-xs font-medium">
           <Link href={updateUrl}>Download update</Link>
         </Button>
       )}

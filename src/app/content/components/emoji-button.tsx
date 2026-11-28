@@ -40,7 +40,7 @@ const EmojiButton: FC<EmojiButtonProps> = ({ onSelect }) => {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="dark:text-white">
+        <Button variant="ghost" size="icon" className="dark:text-white" aria-label="Add emoji">
           <SmileIcon className="size-5" />
         </Button>
       </PopoverTrigger>

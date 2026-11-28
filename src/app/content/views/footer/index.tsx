@@ -5,7 +5,6 @@ import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import MessageInput from '../../components/message-input'
 import EmojiButton from '../../components/emoji-button'
 import { Button } from '@/components/ui/button'
-import MessageInputDomain from '@/domain/MessageInput'
 import { MESSAGE_MAX_LENGTH, WEB_RTC_MAX_MESSAGE_SIZE } from '@/constants/config'
 import ChatRoomDomain from '@/domain/ChatRoom'
 import useCursorPosition from '@/hooks/useCursorPosition'
@@ -25,13 +24,22 @@ import ImageButton from '../../components/image-button'
 import { nanoid } from 'nanoid'
 import VirtualRoomDomain from '@/domain/VirtualRoom'
 
-const Footer: FC = () => {
+export interface RoomDraft {
+  text: string
+  mentions: Map<string, Set<[number, number]>>
+  images: Map<string, string>
+}
+
+const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => {
   const send = useRemeshSend()
   const toastDomain = useRemeshDomain(ToastDomain())
   const chatRoomDomain = useRemeshDomain(ChatRoomDomain())
   const virtualRoomDomain = useRemeshDomain(VirtualRoomDomain())
-  const messageInputDomain = useRemeshDomain(MessageInputDomain())
-  const message = useRemeshQuery(messageInputDomain.query.MessageQuery())
+  const [message, setMessage] = useState(draft.text)
+  const updateDraft = (text: string) => {
+    draft.text = text
+    setMessage(text)
+  }
   const userInfoDomain = useRemeshDomain(UserInfoDomain())
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
   const userList = useRemeshQuery(chatRoomDomain.query.UserListQuery())
@@ -100,8 +108,8 @@ const Footer: FC = () => {
   /**
    * When inserting a username using the @ syntax, record the username's position information and the mapping relationship between the position information and userId to distinguish between users with the same name.
    */
-  const atUserRecord = useRef<Map<string, Set<[number, number]>>>(new Map())
-  const imageRecord = useRef<Map<string, string>>(new Map())
+  const atUserRecord = useRef(draft.mentions)
+  const imageRecord = useRef(draft.images)
 
   const updateAtUserAtRecord = useMemo(
     () => (message: string, start: number, end: number, offset: number, atUserId?: string) => {
@@ -168,7 +176,7 @@ const Footer: FC = () => {
       : ''
 
   // Replace the hash URL in ![Image](hash:${hash}) with base64 and update the atUserRecord.
-  const transformMessage = async (message: string) => {
+  const transformMessage = (message: string) => {
     let newMessage = message
     const matchList = [...message.matchAll(/!\[Image\]\(hash:([^\s)]+)\)/g)]
     matchList?.forEach((match) => {
@@ -185,7 +193,7 @@ const Footer: FC = () => {
     return newMessage
   }
 
-  const handleSend = async () => {
+  const handleSend = () => {
     const currentMessage = inputRef.current?.value ?? message
     if (!`${currentMessage}`.trim()) {
       inputRef.current?.focus()
@@ -195,7 +203,7 @@ const Footer: FC = () => {
     // Stop typing when sending message
     handleTypingStop()
 
-    const transformedMessage = await transformMessage(currentMessage)
+    const transformedMessage = transformMessage(currentMessage)
     const atUsers = [...atUserRecord.current]
       .map(([userId, positions]) => {
         const user = userList.find((user) => user.userId === userId)
@@ -222,7 +230,9 @@ const Footer: FC = () => {
       send(chatRoomDomain.command.SendTextMessageCommand(payload))
     }
 
-    send(messageInputDomain.command.ClearCommand())
+    updateDraft('')
+    draft.mentions.clear()
+    draft.images.clear()
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -306,7 +316,7 @@ const Footer: FC = () => {
 
     updateAtUserAtRecord(currentMessage, start, end, 0)
 
-    send(messageInputDomain.command.InputCommand(currentMessage))
+    updateDraft(currentMessage)
   }
 
   const handlePaste = async (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -325,7 +335,7 @@ const Footer: FC = () => {
 
     updateAtUserAtRecord(newMessage, start, end, 0)
 
-    send(messageInputDomain.command.InputCommand(newMessage))
+    updateDraft(newMessage)
 
     requestIdleCallback(() => {
       inputRef.current?.setSelectionRange(end, end)
@@ -351,7 +361,7 @@ const Footer: FC = () => {
       const end = selectionEnd + newMessage.length - message.length
 
       updateAtUserAtRecord(newMessage, start, end, 0)
-      send(messageInputDomain.command.InputCommand(newMessage))
+      updateDraft(newMessage)
 
       imageRecord.current.set(hash, base64)
 
@@ -388,7 +398,7 @@ const Footer: FC = () => {
 
     updateAtUserAtRecord(newMessage, ...atUserPosition, offset, selectedUser.userId)
 
-    send(messageInputDomain.command.InputCommand(newMessage))
+    updateDraft(newMessage)
     requestIdleCallback(() => {
       inputRef.current!.setSelectionRange(end, end)
       inputRef.current!.focus()
@@ -398,7 +408,10 @@ const Footer: FC = () => {
   const root = getRootNode()
 
   return (
-    <div className="relative mt-2 overflow-x-hidden">
+    <div className="relative shrink-0 border-t border-slate-200 bg-white px-3 pb-2 pt-2 dark:border-slate-800 dark:bg-slate-900">
+      <p title={target} className="mb-1 truncate text-xs text-slate-600 dark:text-slate-300">
+        To <span className="font-medium text-slate-900 dark:text-slate-100">{target}</span>
+      </p>
       <Presence present={autoCompleteListShow}>
         <Portal
           container={root}
@@ -446,17 +459,19 @@ const Footer: FC = () => {
             size="icon"
             variant="ghost"
             className="size-6 shrink-0 rounded-md text-slate-500 hover:bg-black/5 hover:text-slate-700 dark:text-slate-300 dark:hover:bg-white/10 dark:hover:text-slate-100"
+            aria-label="Cancel reply"
             onClick={() => send(chatRoomDomain.command.ClearReplyTargetCommand())}
           >
             <XIcon size={14} />
           </Button>
         </div>
       )}
-      <div className="relative overflow-hidden rounded-2xl">
+      <div className="relative rounded-xl border border-slate-200 bg-slate-50 focus-within:border-sky-600 dark:border-slate-700 dark:bg-slate-950 dark:focus-within:border-sky-400">
         <MessageInput
           ref={shareRef}
           value={message}
-          placeholder={roomScope === 'global' ? 'Write to global chat...' : 'Type your message here.'}
+          placeholder="Write a message…"
+          label={`Message to ${target}`}
           onChange={handleChange}
           loading={inputLoading}
           onPaste={handlePaste}
@@ -475,12 +490,12 @@ const Footer: FC = () => {
             <ImageButton disabled={inputLoading} onSelect={handleInjectImage}></ImageButton>
           </div>
           <Button
-            className="pointer-events-auto ml-auto h-7 rounded-lg border border-white/30 bg-white/80 px-2.5 text-xs text-slate-700 shadow-sm backdrop-blur-md hover:bg-white dark:border-white/10 dark:bg-slate-800/70 dark:text-slate-100 dark:hover:bg-slate-700/80"
+            className="pointer-events-auto ml-auto h-7 rounded-lg bg-sky-800 px-2.5 text-xs text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
             size="sm"
             onClick={handleSend}
           >
             <span className="mr-1.5">Send</span>
-            <CornerDownLeftIcon className="text-slate-500 dark:text-slate-300" size={12}></CornerDownLeftIcon>
+            <CornerDownLeftIcon data-icon="inline-end" aria-hidden="true" />
           </Button>
         </div>
       </div>

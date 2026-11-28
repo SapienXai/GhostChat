@@ -1,5 +1,5 @@
 import type { ChangeEvent, KeyboardEvent, ClipboardEvent } from 'react'
-import { useId, useMemo, useRef, useState, useEffect, useCallback, type FC } from 'react'
+import { useId, useImperativeHandle, useMemo, useRef, useState, useEffect, useCallback, type FC, type Ref } from 'react'
 import { CornerDownLeftIcon, XIcon } from 'lucide-react'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import MessageInput from '../../components/message-input'
@@ -30,7 +30,11 @@ export interface RoomDraft {
   images: Map<string, string>
 }
 
-const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => {
+export interface ComposerHandle {
+  insertStarter: (starter: string) => void
+}
+
+const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }> = ({ draft, target, ref }) => {
   const send = useRemeshSend()
   const toastDomain = useRemeshDomain(ToastDomain())
   const chatRoomDomain = useRemeshDomain(ChatRoomDomain())
@@ -63,6 +67,24 @@ const Footer: FC<{ draft: RoomDraft; target: string }> = ({ draft, target }) => 
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   const shareRef = useShareRef(inputRef, setRef)
+
+  useImperativeHandle(ref, () => ({
+    insertStarter(starter) {
+      if (inputLoading) return
+      const text = draft.text.length ? `${draft.text}\n\n${starter}` : starter
+      if (text.length <= MESSAGE_MAX_LENGTH) {
+        updateDraft(text)
+      } else {
+        send(toastDomain.command.WarningCommand('There is not enough space to add a starter. Your draft is unchanged.'))
+      }
+      window.requestAnimationFrame(() => {
+        const input = inputRef.current
+        if (!input) return
+        input.focus()
+        input.setSelectionRange(input.value.length, input.value.length)
+      })
+    }
+  }))
 
   // Typing detection logic
   const sendTypingStatus = useCallback(

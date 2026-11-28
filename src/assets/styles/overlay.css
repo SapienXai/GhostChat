@@ -15,3 +15,9 @@ section[aria-live='polite'] {
   border-radius: 9999px;
   width: fit-content;
 }
+
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  [data-message-id]:not(:hover):not(:focus-within) [data-ghostchat-message-actions][data-state='closed'] {
+    opacity: 0;
+  }
+}

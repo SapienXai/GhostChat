@@ -1,8 +1,9 @@
 import { sharedSiteInfo } from '@/utils/sharedSiteInfo'
-import { useRef, type FC } from 'react'
+import { useId, useRef, type FC } from 'react'
 import { CornerUpLeftIcon, EllipsisIcon, ExternalLinkIcon, ThumbsDownIcon, ThumbsUpIcon } from 'lucide-react'
 import LikeButton from './like-button'
 import FormatDate from './format-date'
+import { deliveryLabel, MessageDelivery } from './message-delivery'
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ActionMenu, ActionMenuCheckboxItem, ActionMenuContent, ActionMenuItem, ActionMenuTrigger } from './action-menu'
@@ -36,6 +37,9 @@ const MessageItem: FC<MessageItemProps> = (props) => {
   const likes = Array.isArray(props.data.likeUsers) ? props.data.likeUsers.length : 0
   const dislikes = Array.isArray(props.data.hateUsers) ? props.data.hateUsers.length : 0
   const replySelected = useRef(false)
+  const deliveryDetail = useId()
+  const delivery = props.isOwnMessage ? props.data.delivery : undefined
+  const compactDelivery = delivery === 'acknowledged' || delivery === 'sending'
 
   let content = typeof props.data.body === 'string' ? props.data.body : ''
   const { hostname: sourceHostname, href: sourceHref } = sharedSiteInfo(
@@ -72,8 +76,8 @@ const MessageItem: FC<MessageItemProps> = (props) => {
       data-message-id={props.data.id}
       data-message-group-start={!props.grouped}
       className={cn(
-        'mx-1 flex first:mt-0 last:mb-1',
-        props.grouped ? 'mt-1' : 'mt-3',
+        'mx-1 flex',
+        props.index === 0 ? 'mt-0' : props.grouped ? 'mt-1' : 'mt-3',
         props.isOwnMessage ? 'justify-end' : 'justify-start',
         props.className
       )}
@@ -132,6 +136,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                 <button
                   type="button"
                   onClick={() => props.data.reply?.id && props.onReplyNavigate?.(props.data.reply.id)}
+                  aria-disabled={!props.onReplyNavigate}
                   className={cn(
                     'mt-1 w-full rounded-md border-l-2 px-2 py-1 text-left text-xs',
                     props.isOwnMessage
@@ -146,29 +151,18 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                     {typeof props.data.reply?.username === 'string' && props.data.reply.username.trim().length > 0
                       ? props.data.reply.username
                       : 'Unknown'}
+                    {!props.onReplyNavigate && <span className="font-normal"> · Original unavailable</span>}
                   </div>
                   <div className="truncate text-slate-600 dark:text-slate-300">{replyBody}</div>
                 </button>
               )}
-              <div className="[overflow-wrap:anywhere]">
-                <Markdown>{content}</Markdown>
+              <div className="flex min-w-0 gap-1.5">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
+                  <Markdown>{content}</Markdown>
+                </div>
+                {compactDelivery && <MessageDelivery state={delivery} />}
               </div>
-              {props.isOwnMessage && props.data.delivery && (
-                <p
-                  className="mt-0.5 text-[10px] text-slate-600 dark:text-slate-200"
-                  aria-live="polite"
-                  title={props.data.delivery === 'acknowledged' ? 'At least one peer accepted the message.' : undefined}
-                >
-                  {
-                    {
-                      sending: 'Sending…',
-                      acknowledged: 'Received by a peer',
-                      local: 'Local only',
-                      unconfirmed: 'Delivery unconfirmed'
-                    }[props.data.delivery]
-                  }
-                </p>
-              )}
+              {delivery && !compactDelivery && <MessageDelivery state={delivery} />}
             </div>
             {(canReact || canReply) && (
               <ActionMenu>
@@ -180,6 +174,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                     aria-label={
                       props.isOwnMessage ? 'Actions for your message' : `Actions for message from ${displayName}`
                     }
+                    data-ghostchat-message-actions
                     className="size-8 rounded-lg text-slate-500 dark:text-slate-300"
                   >
                     <EllipsisIcon aria-hidden="true" />
@@ -187,6 +182,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                 </ActionMenuTrigger>
                 <ActionMenuContent
                   align={props.isOwnMessage ? 'start' : 'end'}
+                  aria-describedby={delivery ? deliveryDetail : undefined}
                   onCloseAutoFocus={(event) => {
                     if (!replySelected.current) return
                     replySelected.current = false
@@ -215,6 +211,15 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                         Dislike
                       </ActionMenuCheckboxItem>
                     </>
+                  )}
+                  {delivery && (
+                    <p
+                      id={deliveryDetail}
+                      role="presentation"
+                      className="max-w-48 border-t border-slate-200 px-2 py-1.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                    >
+                      {deliveryLabel[delivery]}
+                    </p>
                   )}
                 </ActionMenuContent>
               </ActionMenu>

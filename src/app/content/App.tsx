@@ -1,6 +1,6 @@
 import '@webcomponents/custom-elements'
 import Header from '@/app/content/views/header'
-import Footer, { type RoomDraft } from '@/app/content/views/footer'
+import Footer, { type ComposerHandle, type RoomDraft } from '@/app/content/views/footer'
 import Main from '@/app/content/views/main'
 import AppButton from '@/app/content/views/app-button'
 import AppMain from '@/app/content/views/app-main'
@@ -116,6 +116,7 @@ export default function App() {
   const localRoom = parseRoomId(localRoomId)
   const target =
     scope === 'global' ? 'Global lobby' : localRoom?.type === 'domain' ? localRoom.hostname : window.location.hostname
+  const composer = useRef<ComposerHandle>(null)
   const drafts = useRef(new Map<string, RoomDraft>())
   let draft = drafts.current.get(roomKey)
   if (!draft) {
@@ -138,8 +139,13 @@ export default function App() {
             ) : userInfoLoadFinished ? (
               <>
                 <Header />
-                <Main activeTab={activeTab} onTabChange={setActiveTab} historyStatus={historyNotice}>
-                  <Footer key={`composer:${roomKey}`} draft={draft} target={target} />
+                <Main
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  historyStatus={historyNotice}
+                  onUseStarter={(starter) => composer.current?.insertStarter(starter)}
+                >
+                  <Footer key={`composer:${roomKey}`} ref={composer} draft={draft} target={target} />
                 </Main>
               </>
             ) : (

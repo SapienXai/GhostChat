@@ -2,6 +2,7 @@ import { createStore, get, update } from 'idb-keyval'
 import type { Message, MessageUser } from '../MessageList'
 import { parseStoredLocalMessage } from '../protocol/chat'
 import { sharedSiteInfo, safePeerAvatar } from '../../utils/sharedSiteInfo'
+import { canonicalStoredRoomId } from '../../utils/roomRouting'
 import { GLOBAL_MESSAGE_LIST_STORAGE_KEY, MESSAGE_LIST_STORAGE_KEY } from '../../constants/config'
 
 export type HistoryKey = typeof GLOBAL_MESSAGE_LIST_STORAGE_KEY | typeof MESSAGE_LIST_STORAGE_KEY
@@ -87,7 +88,7 @@ export function mergeHistory(
       existing.type === 'normal' &&
       item.type === 'normal' &&
       existing.userId === item.userId &&
-      existing.localRoomId === item.localRoomId
+      canonicalStoredRoomId(existing.localRoomId) === canonicalStoredRoomId(item.localRoomId)
     ) {
       merged.set(item.id, {
         ...existing,
@@ -115,12 +116,22 @@ export function mergeHistory(
   return retained.reverse()
 }
 
+function projectRooms(record: HistoryRecord | undefined, key: HistoryKey) {
+  if (!record || key !== MESSAGE_LIST_STORAGE_KEY) return record
+  // Project legacy IDs in the original origin bucket and retain the on-disk IDs for rollback.
+  const entries = record.entries.map((item) => {
+    const roomId = canonicalStoredRoomId(item.localRoomId)
+    return roomId === item.localRoomId ? item : { ...item, localRoomId: roomId }
+  })
+  return { ...record, entries }
+}
+
 export function createHistoryStore() {
   const store = createStore('ghostchat', 'history-v1')
   return async (origin: string, request: HistoryRequest): Promise<HistoryRecord | undefined> => {
     if (!isHistoryKey(request.key)) throw new Error('Invalid history key')
     const key = `${origin}:${request.key}`
-    if (request.action === 'get') return await get<HistoryRecord>(key, store)
+    if (request.action === 'get') return projectRooms(await get<HistoryRecord>(key, store), request.key)
     const limit = historyLimit(request.key)
     const entries = normalizeHistory(request.entries, limit)
     const base = request.action === 'merge' ? normalizeHistory(request.base, limit) : []
@@ -142,6 +153,6 @@ export function createHistoryStore() {
       },
       store
     )
-    return result
+    return projectRooms(result, request.key)
   }
 }

@@ -120,3 +120,18 @@ test('an exhausted history read rejects without substituting an empty value', as
   )
   assert.equal(attempts, 4)
 })
+
+test('legacy subdomain history projects to a unified room only in its original storage origin', async () => {
+  const store = createHistoryStore()
+  const origin = 'https://app.bookplace.app'
+  const old = { ...message('private-legacy'), localRoomId: 'room:domain:app.bookplace.app' }
+  const migrate = { key, action: 'migrate' as const, entries: [old] }
+  const first = await store(origin, migrate)
+  const second = await store(origin, migrate)
+  assert.deepEqual(first, second)
+  assert.equal(first?.entries[0]?.localRoomId, 'room:domain:bookplace.app')
+  assert.equal(first?.entries[0]?.id, old.id)
+  for (const other of ['https://bookplace.app', 'https://docs.bookplace.app', 'http://app.bookplace.app']) {
+    assert.equal(await store(other, { key, action: 'get' }), undefined)
+  }
+})

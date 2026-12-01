@@ -46,7 +46,9 @@ for (const [browser, mv] of Object.entries({ chrome: 3, edge: 3, firefox: 2 })) 
     assert.equal(png.readUInt32BE(20), Number(size))
   }
   if (browser === 'firefox') assert.equal(manifest.browser_specific_settings.gecko.id, 'ghostchat@sapienx.app')
-  assert.equal(readEntry('content-scripts/content.js').includes('127.0.0.1:39421'), false)
+  const content = readEntry('content-scripts/content.js').toString('utf8')
+  assert(content.includes('https://0.artico.dev:443'), `${browser} is missing production signaling`)
+  assert(!/https?:\/\/(?:127\.0\.0\.1|localhost):\d+/.test(content), `${browser} contains a loopback endpoint`)
   const zip = readFileSync(file)
   console.log(`${browser} MV${mv} ${zip.length} bytes sha256 ${createHash('sha256').update(zip).digest('hex')}`)
 }

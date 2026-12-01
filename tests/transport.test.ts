@@ -8,8 +8,14 @@ import { parseChatMessage, SendType } from '../src/domain/protocol/chat'
 
 class TestRoom extends EventEmitter {
   sent: { data: string; target: string }[] = []
+  closed: string[] = []
+  announceCount = 0
   constructor(readonly id: string) {
     super()
+  }
+  closePeer(id: string) {
+    this.closed.push(id)
+    this.emit('leave', id)
   }
   send(data: string, target: string) {
     this.sent.push({ data, target })
@@ -32,7 +38,7 @@ class TestPeer extends EventEmitter {
     if (this.failures-- > 0) throw new Error('Local room creation failed')
     const room = new TestRoom(id)
     this.rooms.push(room)
-    return { room: room as unknown as Room, close: () => {} }
+    return { room: room as unknown as Room, reannounce: () => room.announceCount++, close: () => {} }
   }
 }
 
@@ -106,7 +112,7 @@ test('signaling-ready transport retries local room creation and an unexpected ro
   assert.equal(states.at(-1), 'joined')
   const first = peer.rooms[0]
   first.emit('join', 'remote-peer')
-  assert.equal(states.at(-1), 'joined')
+  assert.equal(states.at(-1), 'handshaking')
   first.emit('message', packet('presence', presence), 'remote-peer')
   assert.equal(states.at(-1), 'peer-ready')
   first.emit('close')
@@ -152,5 +158,45 @@ test('a lost ACK retries the same envelope and late or duplicate ACKs cannot cha
   room.emit('close')
   room.emit('message', late, 'remote-peer')
   assert.deepEqual(states, ['acknowledged', 'unconfirmed'])
+  transport.leaveRoom()
+})
+
+test('a channel without a valid profile times out and reannounces without closing a healthy peer', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const peer = new TestPeer()
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'local-room', parseChatMessage)
+  const states: string[] = []
+  transport.onStatus((state) => states.push(state))
+  transport.joinRoom()
+  const room = peer.rooms[0]
+  room.emit('join', 'stalled')
+  assert.equal(states.at(-1), 'handshaking')
+  assert.equal(transport.sendMessage(text, undefined, true), 'local')
+  room.emit('join', 'remote-peer')
+  room.emit('message', packet('profile', presence), 'remote-peer')
+  assert.equal(states.at(-1), 'peer-ready')
+  context.mock.timers.tick(25_000)
+  assert.deepEqual(room.closed, ['stalled'])
+  context.mock.timers.tick(500)
+  assert.equal(room.announceCount, 1)
+  assert.equal(states.at(-1), 'peer-ready')
+  assert.equal(peer.rooms.length, 1)
+  transport.leaveRoom()
+})
+
+test('room setup continues retrying after the initial recovery window', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const peer = new TestPeer()
+  peer.failures = 7
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'local-room', parseChatMessage)
+  const states: string[] = []
+  transport.onStatus((state) => states.push(state))
+  transport.joinRoom()
+  for (const delay of [500, 1000, 2000, 4000, 8000]) context.mock.timers.tick(delay)
+  assert.equal(states.at(-1), 'failed')
+  context.mock.timers.tick(16000)
+  context.mock.timers.tick(30000)
+  assert.equal(states.at(-1), 'joined')
+  assert.equal(peer.rooms.length, 1)
   transport.leaveRoom()
 })

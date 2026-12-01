@@ -5,6 +5,7 @@ import type { Browser } from 'wxt/browser'
 import { createHistoryStore, historyRevisionKey, isHistoryKey } from '@/domain/impls/historyStore'
 import { parseChatMessage, SendType } from '@/domain/protocol/chat'
 import { parseWebUrl } from '@/utils/sharedSiteInfo'
+import { normalizeRoomHostname } from '@/utils/roomRouting'
 
 const notificationPrefix = 'ghostchat-message:'
 const notificationID = /^ghostchat-message:(\d+):[a-zA-Z0-9_-]{1,80}$/
@@ -64,7 +65,7 @@ export default defineBackground({
           iconUrl: browser.runtime.getURL('/icons/icon-48.png'),
           title: message.username,
           message: message.body.replace(/!\[[^\]]*\]\(data:[^)]+\)/g, '[image]').slice(0, 240),
-          contextMessage: url.hostname
+          contextMessage: normalizeRoomHostname(url.hostname) || url.hostname
         })
       } finally {
         pendingNotifications.delete(message.id)

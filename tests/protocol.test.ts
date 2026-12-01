@@ -17,6 +17,21 @@ test('domain routes normalize hostnames and keep the lobby in a separate transpo
   assert.notEqual(toTransportRoomId(room), toTransportRoomId(GLOBAL_LOBBY_ROOM_ID))
 })
 
+test('registrable domains use ICANN and private suffixes and conservatively isolate special hosts', () => {
+  for (const host of ['bookplace.app', 'WWW.BOOKPLACE.APP.', 'app.bookplace.app', 'docs.bookplace.app']) {
+    assert.equal(createDomainRoomId(host), 'room:domain:bookplace.app')
+  }
+  assert.equal(createDomainRoomId('docs.example.co.uk'), 'room:domain:example.co.uk')
+  assert.equal(createDomainRoomId('app.alice.github.io'), 'room:domain:alice.github.io')
+  assert.notEqual(createDomainRoomId('alice.github.io'), createDomainRoomId('bob.github.io'))
+  assert.equal(createDomainRoomId('docs.bücher.de'), createDomainRoomId('xn--bcher-kva.de'))
+  assert.equal(createDomainRoomId('127.0.0.1'), 'room:domain:127.0.0.1')
+  assert.equal(createDomainRoomId('[::1]'), 'room:domain:[::1]')
+  assert.notEqual(createDomainRoomId('app.localhost'), createDomainRoomId('docs.localhost'))
+  assert.notEqual(createDomainRoomId('foo.internal-zone'), createDomainRoomId('bar.internal-zone'))
+  assert.equal(parseRoomId('room:domain:https://trusted.example@other.example'), null)
+})
+
 test('wire schemas reject malformed identities, oversized data and future timestamps', () => {
   const now = Date.now()
   const message = { type: SendType.Text, ...user, sendTime: now, body: 'hello', extra: 'page data' }

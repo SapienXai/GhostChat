@@ -229,7 +229,7 @@ index a14ed4ac4da69b633d1f5588e1d4d3440a8a6676..7ebb792a9664f01150833ca31aa3132c
 +      }),
 +      (this.#n.onerror = (i) => {
 +        let h = i,
-+          n = h.error.message,
++          n = h.error?.message ?? 'unspecified channel error',
 +          t = h.error instanceof Error ? h.error : new Error(`Datachannel error: ${n}`)
 +        this.emit('error', t), this.destroy()
 +      }),

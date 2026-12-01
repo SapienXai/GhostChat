@@ -5,10 +5,9 @@ import { ChatRoomExtern } from '@/domain/externs/ChatRoom'
 import type { RoomScope } from '@/domain/externs/ChatRoom'
 import MessageListDomain, { MessageType } from '@/domain/MessageList'
 import UserInfoDomain from '@/domain/UserInfo'
-import { desert, getTextByteSize, upsert } from '@/utils'
+import { desert, upsert } from '@/utils'
 import { nanoid } from 'nanoid'
 import StatusModule from '@/domain/modules/Status'
-import { SYNC_HISTORY_MAX_DAYS, WEB_RTC_MAX_MESSAGE_SIZE } from '@/constants/config'
 import {
   SendType,
   type RoomMessage,
@@ -17,7 +16,6 @@ import {
   type HateMessage,
   type TypingMessage,
   type AwayMessage,
-  type SyncHistoryMessage,
   type SyncUserMessage,
   type RoomUser
 } from './protocol/chat'
@@ -531,83 +529,6 @@ const ChatRoomDomain = Remesh.domain({
       }
     })
 
-    /**
-     * The maximum sync message is the historical records within 30 days, using the last message as the basis for judgment.
-     * The number of synced messages may not be all messages within 30 days; if new messages are generated before syncing, they will not be synced.
-     * Users A, B, C, D, and E: A and B are online, while C, D, and E are offline.
-     * 1. A and B chat, generating two messages: messageA and messageB.
-     * 2. A and B go offline.
-     * 3. C and D come online, generating two messages: messageC and messageD.
-     * 4. A and B come online, and C and D will push two messages, messageC and messageD, to A and B. However, A and B will not push messageA and messageB to C and D because C and D's latest message timestamps are earlier than A and B's.
-     * 5. E comes online, and A, B, C, and D will all push messages messageA, messageB, messageC, and messageD to E.
-     *
-     * Final results:
-     * A and B see 4 messages: messageC, messageD, messageA, and messageB.
-     * C and D see 2 messages: messageA and messageB.
-     * E sees 4 messages: messageA, messageB, messageC, and messageD.
-     *
-     * As shown above, C and D did not sync messages that were earlier than their own.
-     * On one hand, if we want to fully sync 30 days of messages, we must diff the timestamps of messages within 30 days and then insert them. The current implementation only does incremental additions, and messages will accumulate over time.
-     * For now, let's keep it this way and see if it's necessary to fully sync the data within 30 days later.
-     */
-    const SendSyncHistoryMessageCommand = domain.command({
-      name: 'Room.SendSyncHistoryMessageCommand',
-      impl: ({ get }, { peerId, lastMessageTime }: { peerId: string; lastMessageTime: number }) => {
-        const self = get(SelfUserQuery())
-        const activeLocalRoomId = get(ActiveLocalRoomIdQuery())
-
-        const historyMessages = get(messageListDomain.query.ListQuery()).filter((message) => {
-          return (
-            message.type === MessageType.Normal &&
-            (typeof message.localRoomId === 'string'
-              ? message.localRoomId === activeLocalRoomId
-              : activeLocalRoomId === getCurrentDomainRoomId()) &&
-            message.sendTime > lastMessageTime &&
-            message.sendTime >= Date.now() - SYNC_HISTORY_MAX_DAYS * 24 * 60 * 60 * 1000
-          )
-        })
-
-        /**
-         * Message chunking to ensure that each message does not exceed WEB_RTC_MAX_MESSAGE_SIZE
-         * If the message itself exceeds the size limit, skip syncing that message directly.
-         */
-        const pushHistoryMessageList = [...historyMessages]
-          .sort((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
-          .slice(-200)
-          .reduce<SyncHistoryMessage[]>((acc, cur) => {
-            const pushHistoryMessage: SyncHistoryMessage = {
-              ...self,
-              id: nanoid(),
-              sendTime: Date.now(),
-              type: SendType.SyncHistory,
-              messages: [
-                { ...(cur as NormalMessage), fromInfo: sharedRoomInfo(activeLocalRoomId), delivery: undefined }
-              ]
-            }
-            const pushHistoryMessageByteSize = getTextByteSize(JSON.stringify(pushHistoryMessage))
-
-            if (pushHistoryMessageByteSize < WEB_RTC_MAX_MESSAGE_SIZE - 128) {
-              if (acc.length) {
-                const mergedSize = getTextByteSize(JSON.stringify(acc[acc.length - 1])) + pushHistoryMessageByteSize
-                if (mergedSize < WEB_RTC_MAX_MESSAGE_SIZE - 128 && acc[acc.length - 1].messages.length < 64) {
-                  acc[acc.length - 1].messages.push(...pushHistoryMessage.messages)
-                } else {
-                  acc.push(pushHistoryMessage)
-                }
-              } else {
-                acc.push(pushHistoryMessage)
-              }
-            }
-            return acc
-          }, [])
-
-        return pushHistoryMessageList.map((message) => {
-          chatRoomExtern.sendMessage(message, peerId)
-          return SendSyncHistoryMessageEvent(message)
-        })
-      }
-    })
-
     const UpdateUserListCommand = domain.command({
       name: 'Room.UpdateUserListCommand',
       impl: ({ get }, action: { type: 'create' | 'delete'; user: Omit<RoomUser, 'peerIds'> & { peerId: string } }) => {
@@ -652,10 +573,6 @@ const ChatRoomDomain = Remesh.domain({
       impl: (_, awayUsers: Set<string>) => {
         return [AwayUsersState().new(awayUsers)]
       }
-    })
-
-    const SendSyncHistoryMessageEvent = domain.event<SyncHistoryMessage>({
-      name: 'Room.SendSyncHistoryMessageEvent'
     })
 
     const SendSyncUserMessageEvent = domain.event<SyncUserMessage>({
@@ -815,10 +732,6 @@ const ChatRoomDomain = Remesh.domain({
                     canCreatePromptMessage(get, message.userId, promptBody, localRoomId) &&
                     canPassPresencePromptCooldown(get, message.userId, localRoomId)
 
-                  const lastMessageTime = get(LastMessageTimeQuery())
-                  const isFirstPacketFromPeer = !existUser?.peerIds.includes(message.peerId)
-                  const needSyncHistory = isFirstPacketFromPeer || lastMessageTime > message.lastMessageTime
-
                   return of(
                     UpdateUserListCommand({ type: 'create', user: message }),
                     shouldCreateJoinPrompt
@@ -831,31 +744,13 @@ const ChatRoomDomain = Remesh.domain({
                           localRoomId
                         })
                       : null,
-                    shouldCreateJoinPrompt ? MarkPresencePromptCommand({ userId: message.userId, localRoomId }) : null,
-                    needSyncHistory
-                      ? SendSyncHistoryMessageCommand({
-                          peerId: message.peerId,
-                          lastMessageTime: isFirstPacketFromPeer ? 0 : message.lastMessageTime
-                        })
-                      : null
+                    shouldCreateJoinPrompt ? MarkPresencePromptCommand({ userId: message.userId, localRoomId }) : null
                   )
                 }
 
-                case SendType.SyncHistory: {
-                  return of(
-                    ...message.messages
-                      .filter((item) => !item.localRoomId || item.localRoomId === localRoomId)
-                      .map((item) =>
-                        messageListDomain.command.CreateItemCommand({
-                          ...item,
-                          localRoomId,
-                          fromInfo: sharedRoomInfo(localRoomId),
-                          likeUsers: [],
-                          hateUsers: []
-                        })
-                      )
-                  )
-                }
+                // A domain can include independently operated origins. Local history stays on its source origin.
+                case SendType.SyncHistory:
+                  return EMPTY
 
                 case SendType.Text:
                   return of(
@@ -1020,7 +915,6 @@ const ChatRoomDomain = Remesh.domain({
         SendLikeMessageCommand,
         SendHateMessageCommand,
         SendSyncUserMessageCommand,
-        SendSyncHistoryMessageCommand,
         SendTypingMessageCommand,
         SendAwayMessageCommand
       },
@@ -1029,7 +923,6 @@ const ChatRoomDomain = Remesh.domain({
         SendLikeMessageEvent,
         SendHateMessageEvent,
         SendSyncUserMessageEvent,
-        SendSyncHistoryMessageEvent,
         SendTypingMessageEvent,
         SendAwayMessageEvent,
         JoinRoomEvent,

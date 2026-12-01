@@ -22,7 +22,7 @@ import { cn, getSiteInfo } from '@/utils'
 import { getRootNode } from '@/utils'
 import type { RoomScope } from '@/domain/externs/ChatRoom'
 import { ENABLE_GHOST_TOWN_CTA } from '@/constants/config'
-import { GLOBAL_LOBBY_ROOM_ID, createDomainRoomId, normalizeRoomHostname } from '@/utils/roomRouting'
+import { GLOBAL_LOBBY_ROOM_ID, createDomainRoomId, exactRoomHostname } from '@/utils/roomRouting'
 import seedDomains from '@/data/seedDomains.json'
 
 export type MainTab = 'chat' | 'discover'
@@ -259,7 +259,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   }
 
   const handleJoinSuggestedRoom = (hostname: string) => {
-    const normalizedHostname = normalizeRoomHostname(hostname)
+    const normalizedHostname = exactRoomHostname(hostname)
     if (!normalizedHostname) return
     window.open(`https://${normalizedHostname}`, '_blank', 'noopener,noreferrer')
   }

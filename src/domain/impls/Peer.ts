@@ -3,6 +3,7 @@ import { Artico } from '@rtco/client'
 import type { InSignalMessage, Signaling, SignalingEvents } from '@rtco/client'
 import { EventEmitter } from 'eventemitter3'
 import SocketSignaling from './SocketSignaling'
+import { recordNetworkEvent } from './networkDiagnostics'
 import { parseTurnConfiguration, rtcConfiguration } from './rtcConfiguration'
 
 export const MAX_ROOM_PEERS = 32
@@ -19,9 +20,12 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
       candidates: InSignalMessage[]
       timer?: ReturnType<typeof setTimeout>
       started: boolean
+      outgoing: boolean
+      negotiated?: boolean
     }
   >()
   onTimeout?: (peerId: string) => void
+  onReplace?: (peerId: string) => void
 
   constructor(
     private readonly transport: SocketSignaling,
@@ -45,6 +49,7 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
     for (const session of this.sessions.values()) clearTimeout(session.timer)
     this.sessions.clear()
     this.onTimeout = undefined
+    this.onReplace = undefined
     this.removeAllListeners()
   }
 
@@ -56,7 +61,9 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
     const session = {
       candidates: [],
       started: false,
+      outgoing: false,
       timer: setTimeout(() => {
+        recordNetworkEvent('negotiation-timeout')
         this.forget(peerId)
         this.onTimeout?.(peerId)
       }, NEGOTIATION_TIMEOUT_MS)
@@ -66,16 +73,39 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
   }
 
   private onJoin: SignalingEvents['join'] = (roomId, peerId, metadata) => {
-    if (roomId !== this.roomId || this.sessions.has(peerId) || !this.reserve(peerId)) return
-    this.sessions.get(peerId)!.started = true
+    if (roomId !== this.roomId || this.sessions.has(peerId)) return
+    const session = this.reserve(peerId)
+    if (!session) return
+    session.started = true
+    session.outgoing = true
+    recordNetworkEvent('remote-discovered')
     this.emit('join', roomId, peerId, metadata)
   }
 
   private onSignal = (message: InSignalMessage) => {
     if (!message.session.startsWith(`room:${this.roomId}:call:`)) return
-    const session = this.reserve(message.source)
-    if (!session || (session.id && session.id !== message.session)) return
+    let session = this.reserve(message.source)
+    if (!session) return
+    const offer = message.signal.type === 'sdp' && message.signal.data.type === 'offer'
+    if (session.outgoing && offer && session.id !== message.session) {
+      if (session.negotiated || this.id < message.source || !this.onReplace) return
+      // The larger ID yields to the other offer. Close the old Artico Call before admitting its replacement.
+      this.onReplace(message.source)
+      this.forget(message.source)
+      session = this.reserve(message.source)
+      if (!session) return
+    }
+    if (session.id && session.id !== message.session) {
+      if (session.started || !offer) return
+      session.candidates.length = 0
+    }
+    // Early remote candidates cannot claim the session of an outbound call.
+    if (session.outgoing && !session.id) return
+    if (!session.started && message.signal.type === 'sdp' && !offer) return
     session.id = message.session
+    recordNetworkEvent(
+      message.signal.type === 'candidate' ? 'ice-received' : offer ? 'offer-received' : 'answer-received'
+    )
     if (message.signal.type === 'candidate' && !session.started) {
       if (session.candidates.length < MAX_PENDING_ICE_CANDIDATES) session.candidates.push(message)
       return
@@ -91,6 +121,7 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
     if (!session) return
     clearTimeout(session.timer)
     session.timer = undefined
+    session.negotiated = true
   }
 
   forget(peerId: string) {
@@ -102,6 +133,13 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
     const session = this.sessions.get(message.target)
     if (session) {
       session.id = message.session
+      recordNetworkEvent(
+        message.signal.type === 'candidate'
+          ? 'ice-sent'
+          : message.signal.data.type === 'offer'
+            ? 'offer-sent'
+            : 'answer-sent'
+      )
       this.transport.signal(message)
     }
   }
@@ -123,7 +161,7 @@ export default class Peer extends SocketSignaling {
     this.turn = parseTurnConfiguration(value)
   }
 
-  openRoom(roomId: string) {
+  openRoom(roomId: string, onNegotiationTimeout?: () => void) {
     const signaling = new RoomSignaling(this, roomId)
     try {
       const artico = new Artico({
@@ -132,11 +170,16 @@ export default class Peer extends SocketSignaling {
         rtcConfig: rtcConfiguration(this.turn)
       })
       const room = artico.join(roomId)
-      signaling.onTimeout = (peerId) => room.closePeer(peerId)
+      signaling.onReplace = (peerId) => room.closePeer(peerId)
+      signaling.onTimeout = (peerId) => {
+        room.closePeer(peerId)
+        onNegotiationTimeout?.()
+      }
       room.on('join', (peerId) => signaling.negotiated(peerId))
       room.on('leave', (peerId) => signaling.forget(peerId))
       return {
         room,
+        reannounce: () => signaling.join(roomId),
         close: () => {
           room.leave()
           artico.close()

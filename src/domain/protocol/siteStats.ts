@@ -1,3 +1,4 @@
+import { normalizeRoomHostname } from '../../utils/roomRouting'
 import type { SitePeerSnapshot, SiteStats } from './virtual'
 
 const SITE_SNAPSHOT_TTL_MS = 90 * 60 * 1000
@@ -23,12 +24,18 @@ export const getSiteStats = (
 ): SiteStats[] => {
   const validSnapshots = pruneSnapshots(siteSnapshots, now)
 
+  const grouped = new Map<string, Map<string, SitePeerSnapshot>>()
+  for (const snapshot of Object.values(validSnapshots).flatMap(Object.values)) {
+    const hostname = normalizeRoomHostname(snapshot.hostname)
+    if (!hostname) continue
+    const peers = grouped.get(hostname) ?? new Map<string, SitePeerSnapshot>()
+    const previous = peers.get(snapshot.peerId)
+    if (!previous || previous.sendTime < snapshot.sendTime) peers.set(snapshot.peerId, snapshot)
+    grouped.set(hostname, peers)
+  }
   const statsList: SiteStats[] = []
-  Object.values(validSnapshots).forEach((snapshotsByPeer) => {
-    const snapshots = Object.values(snapshotsByPeer)
-    if (!snapshots.length) {
-      return
-    }
+  grouped.forEach((peers, hostname) => {
+    const snapshots = [...peers.values()]
 
     const latestSnapshot = snapshots.reduce((latest, snapshot) =>
       snapshot.sendTime > latest.sendTime || (snapshot.sendTime === latest.sendTime && snapshot.peerId < latest.peerId)
@@ -38,7 +45,7 @@ export const getSiteStats = (
 
     statsList.push({
       origin: latestSnapshot.origin,
-      hostname: latestSnapshot.hostname,
+      hostname,
       title: latestSnapshot.title,
       icon: latestSnapshot.icon,
       description: latestSnapshot.description,

@@ -158,7 +158,7 @@ export const selectActiveRooms = ({
       }
 
       const origin = normalizeOrigin(fromInfo.origin || `https://${hostname}`)
-      const key = origin || hostname
+      const key = hostname
       const exist = grouped.get(key) ?? { hostname, origin, userIds: new Set<string>() }
       exist.userIds.add(user.userId)
       grouped.set(key, exist)

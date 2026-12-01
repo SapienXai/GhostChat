@@ -2,6 +2,8 @@ import { EventEmitter } from 'eventemitter3'
 import { io, type Socket } from 'socket.io-client'
 import type { InSignalMessage, OutSignalMessage, SignalingEvents, SignalingState } from '@rtco/client'
 
+import { recordNetworkEvent } from './networkDiagnostics'
+
 export const ARTICO_SIGNALING_URL = 'https://0.artico.dev:443'
 
 interface ServerEvents {
@@ -37,11 +39,13 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
     })
     this.socket.on('connect', () => {
       this.stateValue = 'connected'
+      recordNetworkEvent('socket-connected')
     })
     this.socket.on('open', (confirmedId) => {
       if (confirmedId !== this.id || !this.users || this.stateValue !== 'connected') return
       clearTimeout(this.timer)
       this.stateValue = 'ready'
+      recordNetworkEvent('signaling-ready')
       this.attempts = 0
       this.emit('connect', this.id)
     })
@@ -53,7 +57,7 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
     })
     this.socket.on('signal', (message) => {
       if (this.state !== 'ready' || !message || message.target !== this.id) return
-      if (typeof message.session !== 'string' || message.session.length > 768) return
+      if (typeof message.session !== 'string' || message.session.length > 1200) return
       if (!message.signal || !message.signal.data || typeof message.signal.data !== 'object') return
       if (message.signal.type === 'sdp') {
         if (
@@ -127,6 +131,7 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
     const wasReady = this.state === 'ready'
     this.stateValue = 'disconnected'
     this.socket.disconnect()
+    recordNetworkEvent('signaling-retry')
     if (wasReady) this.emit('disconnect')
     this.emit('error', new Error('Signaling unavailable. Reconnecting…'))
     const delay = Math.min(30_000, 1000 * 2 ** Math.min(this.attempts++, 5))

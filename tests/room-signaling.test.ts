@@ -18,6 +18,7 @@ test('the pinned Artico patch gates ICE on remote SDP and cleans up the failed p
     localDescription?: RTCSessionDescriptionInit
     oniceconnectionstatechange?: () => void
     onnegotiationneeded?: () => void
+    channel?: { label: string; readyState: string; close(): void; onerror?: (event: Event) => void }
 
     constructor(readonly config: RTCConfiguration) {
       instances.push(this)
@@ -40,7 +41,8 @@ test('the pinned Artico patch gates ICE on remote SDP and cleans up the failed p
     }
 
     createDataChannel() {
-      return { label: 'fixture', readyState: 'connecting', close() {} }
+      this.channel = { label: 'fixture', readyState: 'connecting', close() {} }
+      return this.channel
     }
 
     close() {
@@ -89,6 +91,11 @@ test('the pinned Artico patch gates ICE on remote SDP and cleans up the failed p
     outgoing.oniceconnectionstatechange?.()
     assert.equal(outgoing.signalingState, 'closed')
     assert.deepEqual(room.peers, [])
+    transport.emit('join', 'fixture', 'channel-error')
+    const failingChannel = instances[2]
+    failingChannel.channel?.onerror?.(new Event('error'))
+    assert.equal(failingChannel.signalingState, 'closed')
+    assert.deepEqual(room.peers, [])
   } finally {
     room.leave()
     artico.close()
@@ -136,4 +143,35 @@ test('TURN uses optional ephemeral runtime credentials with an explicit relay po
   assert.equal(parseTurnConfiguration({ ...config, expiresAt: now }, now), undefined)
   assert.equal(parseTurnConfiguration({ ...config, urls: ['https://external.example'] }, now), undefined)
   assert.equal(parseTurnConfiguration({ ...config, urls: ['turn:relay.example@elsewhere.example'] }, now), undefined)
+})
+
+test('competing offers use one deterministic initiator and do not replace an established call', () => {
+  for (const local of ['a-peer', 'z-peer']) {
+    const remote = local === 'a-peer' ? 'z-peer' : 'a-peer'
+    const transport = Object.assign(new EventEmitter(), { id: local, signal() {} })
+    const room = new RoomSignaling(transport as unknown as SocketSignaling, 'fixture')
+    const forwarded: string[] = []
+    const replaced: string[] = []
+    room.on('signal', (message) => forwarded.push(message.session))
+    room.onReplace = (peerId) => replaced.push(peerId)
+    transport.emit('join', 'fixture', remote)
+    room.signal({
+      target: remote,
+      session: 'room:fixture:call:local',
+      signal: { type: 'sdp', data: { type: 'offer', sdp: 'fixture', toJSON: () => ({ type: 'offer' }) } }
+    })
+    const offer = (id: string) =>
+      transport.emit('signal', {
+        source: remote,
+        target: local,
+        session: `room:fixture:call:${id}`,
+        signal: { type: 'sdp', data: { type: 'offer' } }
+      })
+    offer('remote')
+    room.negotiated(remote)
+    offer('late')
+    assert.deepEqual(replaced, local === 'a-peer' ? [] : [remote])
+    assert.deepEqual(forwarded, local === 'a-peer' ? [] : ['room:fixture:call:remote'])
+    room.disconnect()
+  }
 })

@@ -5,7 +5,7 @@ import { ArrowUpRightIcon } from 'lucide-react'
 import { type FC, useMemo } from 'react'
 import seedDomains from '@/data/seedDomains.json'
 import type { SeedDomain } from './suggested-rooms'
-import { normalizeRoomHostname } from '@/utils/roomRouting'
+import { exactRoomHostname, normalizeRoomHostname } from '@/utils/roomRouting'
 
 interface LeaderboardProject {
   id: string
@@ -139,7 +139,7 @@ const buildProjects = (siteStats: SiteStats[]): LeaderboardProject[] => {
         id: hostname,
         name: seed.project?.trim() || hostname,
         hostname,
-        origin: `https://${hostname}`,
+        origin: `https://${exactRoomHostname(seed.hostname) || hostname}`,
         categoryLabel: formatCategoryLabel(seed.category || 'Web3'),
         chainLabel: resolveChainLabel(seed),
         sourceLabel: seed.source?.toUpperCase() || 'ON-CHAIN',

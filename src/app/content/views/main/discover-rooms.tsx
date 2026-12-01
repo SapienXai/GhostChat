@@ -1,5 +1,6 @@
 import { ArrowUpRightIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { normalizeRoomHostname } from '@/utils/roomRouting'
 import { type ActiveRoom } from './active-rooms'
 import { type SuggestedRoomWithSignal } from './suggested-room-signals'
 import { buildSuggestedRoomProjectSnapshot } from './suggested-room-project-snapshot'
@@ -12,7 +13,7 @@ interface DiscoverRoomsProps {
 
 export default function DiscoverRooms({ activeRooms, suggestedRooms, onOpen }: DiscoverRoomsProps) {
   const activeHosts = new Set(activeRooms.map((room) => room.hostname))
-  const suggestions = suggestedRooms.filter((room) => !activeHosts.has(room.hostname))
+  const suggestions = suggestedRooms.filter((room) => !activeHosts.has(normalizeRoomHostname(room.hostname)))
   const row = 'h-auto w-full justify-start gap-3 rounded-lg px-2 py-2.5 text-left'
   const meta = 'block overflow-hidden text-ellipsis text-xs font-normal text-slate-600 dark:text-slate-300'
 
@@ -25,8 +26,13 @@ export default function DiscoverRooms({ activeRooms, suggestedRooms, onOpen }: D
         {activeRooms.length > 0 ? (
           <ul className="divide-y divide-slate-200 dark:divide-slate-800">
             {activeRooms.map((room) => (
-              <li key={room.origin}>
-                <Button type="button" variant="ghost" className={row} onClick={() => onOpen(room.hostname)}>
+              <li key={room.hostname}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={row}
+                  onClick={() => onOpen(room.origin || room.hostname)}
+                >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{room.hostname}</span>
                     <span className={meta}>

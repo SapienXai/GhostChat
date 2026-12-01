@@ -9,12 +9,13 @@ const wxtRequire = createRequire(import.meta.resolve('wxt'))
 const remoteUrl = new URL('./lib/firefox/remote.js', pathToFileURL(wxtRequire.resolve('web-ext-run')))
 const { connectWithMaxRetries, findFreeTcpPort } = await import(remoteUrl.href)
 const { version } = JSON.parse(await readFile('package.json', 'utf8'))
-const archive = resolve(`.output/ghost-chat-${version}-firefox.zip`)
+const archive = resolve(process.env.GHOSTCHAT_FIREFOX_ZIP ?? `.output/ghost-chat-${version}-firefox.zip`)
 const profileRoot = await mkdtemp(join(tmpdir(), 'ghostchat-firefox-'))
 const fixtures = []
 const messaging = process.env.GHOSTCHAT_FIREFOX_MESSAGING === '1'
 const runId = crypto.randomUUID().slice(0, 12)
-const domain = `firefox-${runId}.ghostchat-test.example`
+const unified = process.env.GHOSTCHAT_FIREFOX_UNIFIED === '1'
+const domain = unified ? `ghostchat-firefox-${runId}.net` : `firefox-${runId}.ghostchat-test.example`
 const localBody = `Firefox local certification ${runId}`
 const globalBody = `Firefox global certification ${runId}`
 
@@ -35,7 +36,8 @@ async function openFirefox(label) {
   fixture.remote = await connectWithMaxRetries({ port, maxRetries: 30 })
   await fixture.remote.installTemporaryAddon(archive, false)
   await fixture.remote.getInstalledAddon('ghostchat@sapienx.app')
-  await context.route(`https://${domain}/**`, (route) =>
+  const hostname = unified && label === 'b' ? `app.${domain}` : domain
+  await context.route(`https://${hostname}/**`, (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: '<!doctype html><title>Firefox certification fixture</title><body>Firefox distribution test</body>'
@@ -45,7 +47,7 @@ async function openFirefox(label) {
     fixture.page.on('console', (message) => {
       if (['warning', 'error'].includes(message.type())) console.log(label, message.text())
     })
-  await fixture.page.goto(`https://${domain}/`)
+  await fixture.page.goto(`https://${hostname}/`)
   await fixture.page.getByRole('button', { name: 'Open GhostChat' }).click({ timeout: 10_000 })
   const joinButton = fixture.page.getByRole('button', { name: 'Join Local chat' })
   await expect(joinButton).toBeVisible()
@@ -74,6 +76,7 @@ try {
     const b = await openFirefox('b')
     await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     await exchange(a, b, localBody)
+    await exchange(b, a, `${localBody} return`)
     for (const peer of [a, b]) {
       await peer.page.getByRole('switch', { name: /local and global/i }).click()
       await peer.page.getByRole('button', { name: /^\d+ (?:person|people) here$/ }).click()
@@ -84,6 +87,7 @@ try {
     }
     await expect(b.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     await exchange(b, a, globalBody)
+    await exchange(a, b, `${globalBody} return`)
     await a.page.reload()
     const launcher = a.page.getByRole('button', { name: /^(?:Open|Close) GhostChat$/ })
     await launcher.waitFor()
@@ -91,7 +95,7 @@ try {
     await expect(a.page.locator('[data-message-id]').getByText(localBody, { exact: true })).toHaveCount(1)
     await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
     console.log(
-      'Firefox setup, Local and Global messaging, acknowledgements, simulated presence, reload history and rejoin passed.'
+      `Firefox setup, Local${unified ? ' (domain to subdomain)' : ''} and Global messaging, acknowledgements, simulated presence, reload history and rejoin passed.`
     )
   }
 } finally {

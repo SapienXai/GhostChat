@@ -41,7 +41,7 @@ temporary_credential="$(openssl rand -hex 24)"
 TURN_TEST_CREDENTIAL="$temporary_credential" node -e '
   require("node:fs").writeFileSync(process.argv[1], JSON.stringify({
     urls:[`turn:127.0.0.1:${process.argv[2]}?transport=udp`], username:"ghostchat-test",
-    credential:process.env.TURN_TEST_CREDENTIAL, expiresAt:Date.now()+3600000, relayOnly:true
+    credential:process.env.TURN_TEST_CREDENTIAL, expiresAt:Date.now()+3600000, relayOnly:process.env.GHOSTCHAT_TURN_FALLBACK_TEST!=="1"
   }),{mode:0o600})
 ' "$turn_dir/runtime.json" "$client_port"
 

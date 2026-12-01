@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid'
 import type { Room } from '@rtco/client'
 import type Peer from './Peer'
 import { withinWireLimit } from '../protocol/limits'
+import { recordNetworkEvent } from './networkDiagnostics'
 import { safePeerAvatar } from '../../utils/sharedSiteInfo'
 
 export type Delivery = 'sending' | 'acknowledged' | 'local' | 'unconfirmed'
@@ -13,6 +14,7 @@ export type RoomStatus =
   | 'connecting'
   | 'signaling-ready'
   | 'joined'
+  | 'handshaking'
   | 'peer-ready'
   | 'reconnecting'
   | 'failed'
@@ -42,17 +44,20 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>
 }
 
+const PROFILE_TIMEOUT_MS = 25_000
 const MAX_PENDING = 32
 const MAX_RECENT_PACKETS = 2048
 const MAX_PEER_PACKETS = 400
 
 export class RoomTransport<T extends Packet> {
   private readonly events = new EventEmitter<Events<T>>()
-  private active?: { room: Room; close: () => void }
+  private active?: ReturnType<Peer['openRoom']>
   private requested = false
   private status: RoomStatus = 'offline'
   private retry?: ReturnType<typeof setTimeout>
+  private rediscovery?: ReturnType<typeof setTimeout>
   private attempts = 0
+  private readonly profileTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly readyPeers = new Set<string>()
   private readonly accepted = new Set<string>()
   private readonly identities = new Map<string, string>()
@@ -74,6 +79,7 @@ export class RoomTransport<T extends Packet> {
     this.requested = true
     this.setStatus(this.online ? 'connecting' : 'offline')
     this.peer.on('connect', this.connect)
+    globalThis.addEventListener?.('pageshow', this.onPageShow)
     this.peer.on('disconnect', this.onDisconnect)
     this.peer.on('error', this.onPeerError)
     this.peer.acquire()
@@ -81,6 +87,7 @@ export class RoomTransport<T extends Packet> {
   }
 
   switchRoom() {
+    this.accepted.clear()
     this.cancelRecovery()
     this.attempts = 0
     this.closeRoom()
@@ -90,11 +97,13 @@ export class RoomTransport<T extends Packet> {
   leaveRoom = () => {
     if (!this.requested) return
     this.requested = false
+    this.accepted.clear()
     this.cancelRecovery()
     this.attempts = 0
     this.closeRoom()
     this.setStatus('offline')
     this.peer.off('connect', this.connect)
+    globalThis.removeEventListener?.('pageshow', this.onPageShow)
     this.peer.off('disconnect', this.onDisconnect)
     this.peer.off('error', this.onPeerError)
     this.peer.release()
@@ -125,18 +134,45 @@ export class RoomTransport<T extends Packet> {
 
   private recover() {
     if (!this.requested || this.retry || this.peer.state !== 'ready') return
-    if (this.attempts >= 5) {
-      this.setStatus(this.active ? 'joined' : 'failed')
-      return
-    }
-    this.setStatus('reconnecting')
-    const wait = Math.min(8_000, 500 * 2 ** this.attempts++)
+    if (!this.identities.size) this.setStatus(this.attempts >= 5 ? 'failed' : 'reconnecting')
+    const wait = Math.min(30_000, 500 * 2 ** Math.min(6, this.attempts++))
     this.retry = setTimeout(() => {
       this.retry = undefined
-      if (this.identities.size) return
-      this.closeRoom()
-      this.connect()
+      if (this.active) {
+        // Re-advertise on Artico without disconnecting the global room or healthy peers.
+        recordNetworkEvent('room-reannounce')
+        this.active.reannounce?.()
+        if (!this.identities.size) this.setStatus(this.readyPeers.size ? 'handshaking' : 'joined')
+      } else {
+        this.connect()
+      }
     }, wait)
+  }
+
+  private scheduleDiscovery() {
+    this.cancelDiscovery()
+    if (!this.active || this.identities.size) return
+    // Artico only notifies existing members, and join has no server acknowledgement.
+    this.rediscovery = setTimeout(
+      () => {
+        this.rediscovery = undefined
+        if (!this.identities.size && !this.readyPeers.size && !this.retry && this.peer.state === 'ready') {
+          recordNetworkEvent('room-reannounce')
+          this.active?.reannounce()
+        }
+        this.scheduleDiscovery()
+      },
+      35_000 + Math.random() * 5_000
+    )
+  }
+
+  private cancelDiscovery() {
+    clearTimeout(this.rediscovery)
+    this.rediscovery = undefined
+  }
+
+  private onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted && !this.identities.size) this.recover()
   }
 
   onReady = (callback: Events<T>['ready']) => {
@@ -227,7 +263,7 @@ export class RoomTransport<T extends Packet> {
     if (this.active || !this.requested || this.peer.state !== 'ready') return
     this.setStatus('signaling-ready')
     try {
-      this.active = this.peer.openRoom(this.currentRoomId())
+      this.active = this.peer.openRoom(this.currentRoomId(), () => this.recover())
     } catch {
       this.events.emit('error', new Error('Could not join chat room'))
       this.recover()
@@ -239,21 +275,37 @@ export class RoomTransport<T extends Packet> {
     })
     room.on('join', (id) => {
       if (this.active?.room !== room) return
+      if (this.readyPeers.has(id)) return
       this.readyPeers.add(id)
+      if (!this.identities.size) this.setStatus('handshaking')
+      recordNetworkEvent('channel-open')
+      this.profileTimers.set(
+        id,
+        setTimeout(() => {
+          if (this.active?.room !== room || this.identities.has(id)) return
+          recordNetworkEvent('profile-timeout')
+          this.removePeer(id)
+          room.closePeer(id)
+          this.recover()
+        }, PROFILE_TIMEOUT_MS)
+      )
       this.events.emit('join', id)
     })
     room.on('leave', (id) => {
       if (this.active?.room !== room) return
       this.removePeer(id)
-      if (!this.readyPeers.size) this.recover()
+      this.recover()
+      if (!this.identities.size) this.scheduleDiscovery()
     })
     room.on('close', () => {
       if (this.active?.room !== room) return
       this.closeRoom()
       this.recover()
     })
+    recordNetworkEvent('room-joined')
     this.setStatus('joined')
     this.events.emit('ready', room.id)
+    this.scheduleDiscovery()
   }
 
   private receive(room: Room, raw: string, sender: string) {
@@ -299,6 +351,9 @@ export class RoomTransport<T extends Packet> {
     if (identity === undefined) {
       if (message.type !== 'SyncUser') return false
       this.identities.set(sender, message.userId)
+      this.clearProfileTimer(sender)
+      this.cancelDiscovery()
+      recordNetworkEvent('profile-ready')
       this.cancelRecovery()
       this.attempts = 0
     } else if (identity !== message.userId) return false
@@ -323,18 +378,28 @@ export class RoomTransport<T extends Packet> {
     if (!pending) return
     clearTimeout(pending.timer)
     this.pending.delete(packetId)
+    recordNetworkEvent(result === 'acknowledged' ? 'delivery-acknowledged' : 'delivery-unconfirmed')
     this.events.emit('delivery', { id: pending.messageId, state: result })
   }
 
+  private clearProfileTimer(id: string) {
+    clearTimeout(this.profileTimers.get(id))
+    this.profileTimers.delete(id)
+  }
+
   private removePeer(id: string) {
+    this.clearProfileTimer(id)
     const wasReady = this.readyPeers.delete(id)
     this.identities.delete(id)
-    if (!this.identities.size && this.active) this.setStatus('joined')
+    if (!this.identities.size && this.active) this.setStatus(this.readyPeers.size ? 'handshaking' : 'joined')
     this.rate.delete(id)
     for (const [packetId, pending] of this.pending) {
       if (pending.targets.delete(id) && pending.targets.size === 0) this.finish(packetId, 'unconfirmed')
     }
-    if (wasReady) this.events.emit('leave', id)
+    if (wasReady) {
+      recordNetworkEvent('peer-lost')
+      this.events.emit('leave', id)
+    }
   }
 
   private onDisconnect = () => {
@@ -349,11 +414,11 @@ export class RoomTransport<T extends Packet> {
   }
 
   private closeRoom() {
+    this.cancelDiscovery()
     const previous = this.active
     this.active = undefined
     previous?.room.removeAllListeners()
     previous?.close()
     for (const peerId of this.readyPeers) this.removePeer(peerId)
-    this.accepted.clear()
   }
 }

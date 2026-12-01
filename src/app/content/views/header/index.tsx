@@ -74,6 +74,7 @@ export default function Header() {
     connecting: 'Connecting',
     'signaling-ready': 'Joining room',
     joined: 'Waiting for peers',
+    handshaking: 'Verifying peers',
     'peer-ready': 'Connected',
     reconnecting: 'Reconnecting',
     failed: 'Could not connect'

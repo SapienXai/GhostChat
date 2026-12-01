@@ -5,10 +5,12 @@ import { APP_STATUS_STORAGE_KEY } from '@/constants/config'
 import StorageEffect from './modules/StorageEffect'
 import ChatRoomDomain, { SendType } from '@/domain/ChatRoom'
 import { map } from 'rxjs'
+import { canonicalStoredRoomId, getCurrentDomainRoomId } from '@/utils/roomRouting'
 
 export interface AppStatus {
   open: boolean
   unread: number
+  unreadRoomId?: string
   position: { x: number; y: number }
 }
 
@@ -51,10 +53,15 @@ const AppStatusDomain = Remesh.domain({
       }
     })
 
+    function roomUnread(status: AppStatus, roomId: string) {
+      const savedRoomId = canonicalStoredRoomId(status.unreadRoomId) ?? getCurrentDomainRoomId()
+      return savedRoomId === roomId ? status.unread : 0
+    }
+
     const UnreadQuery = domain.query({
       name: 'AppStatus.UnreadQuery',
       impl: ({ get }) => {
-        return get(StatusState()).unread
+        return roomUnread(get(StatusState()), get(chatRoomDomain.query.ActiveLocalRoomIdQuery()))
       }
     })
 
@@ -68,7 +75,7 @@ const AppStatusDomain = Remesh.domain({
     const HasUnreadQuery = domain.query({
       name: 'AppStatus.HasUnreadQuery',
       impl: ({ get }) => {
-        return get(StatusState()).unread > 0
+        return get(UnreadQuery()) > 0
       }
     })
 
@@ -90,7 +97,8 @@ const AppStatusDomain = Remesh.domain({
         const status = get(StatusState())
         return UpdateStatusCommand({
           ...status,
-          unread: value
+          unread: value,
+          unreadRoomId: get(chatRoomDomain.query.ActiveLocalRoomIdQuery())
         })
       }
     })
@@ -140,7 +148,7 @@ const AppStatusDomain = Remesh.domain({
           map((message) => {
             const status = get(StatusState())
             if (!status.open && message.type === SendType.Text) {
-              return UpdateUnreadCommand(status.unread + 1)
+              return UpdateUnreadCommand(get(UnreadQuery()) + 1)
             }
             return null
           })

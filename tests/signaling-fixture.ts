@@ -20,6 +20,8 @@ export async function startSignaling(port: number) {
   const io = new Server(http, { transports: ['websocket'], allowEIO3: false })
   const joined: string[] = []
   const candidateTypes = new Set<string>()
+  const relayCandidatesOnly = process.env.GHOSTCHAT_TURN_FALLBACK_TEST === '1'
+  let directCandidatesDropped = 0
   const peers = new Map<string, { joins: number; offers: number; answers: number; candidates: number }>()
   io.on('connection', (socket) => {
     const id = String(socket.handshake.query.id)
@@ -37,6 +39,10 @@ export async function startSignaling(port: number) {
       if (message.signal?.type === 'candidate') {
         counts.candidates += 1
         const kind = /\styp\s+(\w+)/.exec(message.signal.data.candidate)?.[1]
+        if (relayCandidatesOnly && kind !== 'relay') {
+          directCandidatesDropped++
+          return
+        }
         if (kind) candidateTypes.add(kind)
       }
       if (message.signal?.type === 'sdp') {
@@ -55,6 +61,9 @@ export async function startSignaling(port: number) {
     io,
     joined,
     candidateTypes,
+    get directCandidatesDropped() {
+      return directCandidatesDropped
+    },
     snapshot: () =>
       [...io.of('/').sockets.values()].map(({ handshake }) => ({ ...peers.get(String(handshake.query.id))! })),
     close: () => (closing ??= io.close())

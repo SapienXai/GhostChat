@@ -1,7 +1,7 @@
 {
   "name": "ghost-chat",
   "displayName": "GhostChat",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "GhostChat adds peer-to-peer site and global chat, Web3 context, and site risk signals to your browser.",
   "type": "module",
   "scripts": {
@@ -103,6 +103,7 @@
     "socket.io-client": "4.8.4",
     "sonner": "^2.0.3",
     "tailwind-merge": "^3.3.0",
+    "tldts": "7.6.4",
     "type-fest": "^4.41.0",
     "valibot": "1.4.2"
   },

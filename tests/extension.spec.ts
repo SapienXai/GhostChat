@@ -222,8 +222,12 @@ function internalOptions(workerUrl: string, origin: string) {
 }
 
 async function openWidget(page: Page, hostname: string) {
+  return await openWidgetAt(page, `${hostname}.ghostchat-test.example`)
+}
+
+async function openWidgetAt(page: Page, hostname: string) {
   const started = performance.now()
-  await page.goto(`https://${hostname}.ghostchat-test.example/private?session=fixture-secret#private-fragment`)
+  await page.goto(`https://${hostname}/private?session=fixture-secret#private-fragment`)
   const launcher = page.locator('ghost-chat button:has(video)')
   await launcher.waitFor()
   if (!(await page.locator('ghost-chat textarea').isVisible())) await launcher.click()
@@ -575,6 +579,17 @@ test('independent profiles exchange 100 messages with WebRTC, isolate domain roo
         .poll(async () => await messagesInStorage(a.options, 'room-a', globalKey), { timeout: 15_000 })
         .toContain(`reconnected-${retry}`)
     }
+    await a.context.setOffline(true)
+    await expect(a.page.getByText('Offline', { exact: true })).toBeVisible()
+    await a.context.setOffline(false)
+    await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+    const afterOffline = 'reconnected after browser offline'
+    await sendText(a.page, afterOffline)
+    await expect(b.page.locator('[data-message-id]').getByText(afterOffline, { exact: true })).toHaveCount(1)
+    await expect(
+      peerAcknowledgement(a.page.locator('[data-message-id]').filter({ hasText: afterOffline }))
+    ).toBeVisible()
+
     await a.options.evaluate(async () => {
       const ext = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
       const { GHOST_CHAT_USER_INFO: profile } = await ext.storage.sync.get('GHOST_CHAT_USER_INFO')
@@ -683,7 +698,83 @@ test('release build exchanges a message over public Artico signaling', async () 
   }
 })
 
-test('bounded relay-only WebRTC with isolated TURN', async () => {
+test('domain and subdomain exchange live messages without replaying earlier origin history', async () => {
+  test.setTimeout(75_000)
+  const live = process.env.GHOSTCHAT_MEASURE === 'live'
+  const legacy = process.env.GHOSTCHAT_DOMAIN_LEGACY === '1'
+  const signaling = live ? undefined : await startSignaling(port)
+  const a = await openProfile('domain-a')
+  const b = await openProfile('domain-b')
+  const domain = `ghostchat-check-${crypto.randomUUID().slice(0, 10)}.net`
+  const root = domain
+  const subdomain = `app.${domain}`
+  const oldText = 'Local private history before another origin joined'
+  const row = (page: Page, body: string) => page.locator('[data-message-id]').getByText(body, { exact: true })
+  try {
+    for (const profile of [a, b]) {
+      for (const hostname of [root, subdomain]) {
+        await profile.context.route(`https://${hostname}/**`, (route) =>
+          route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Domain room test</title>' })
+        )
+      }
+    }
+    await openWidgetAt(a.page, root)
+    await expect(a.page.getByText('Waiting for peers', { exact: true })).toBeVisible()
+    await sendText(a.page, oldText)
+    await expect(row(a.page, oldText)).toHaveCount(1)
+    await openWidgetAt(b.page, subdomain)
+    if (legacy) {
+      await expect(b.page.getByText('Waiting for peers', { exact: true })).toBeVisible()
+      const unsent = '0.8.0 routes this subdomain to a different room'
+      await sendText(b.page, unsent)
+      await expect(
+        b.page.locator('[data-message-id]').filter({ hasText: unsent }).getByText('Local only')
+      ).toBeVisible()
+      await expect(row(a.page, unsent)).toHaveCount(0)
+      return
+    }
+    const ready = (page: Page) => expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await Promise.all([ready(a.page), ready(b.page)])
+    for (const [sender, receiver, body] of [
+      [a, b, 'Apex to subdomain'],
+      [b, a, 'Subdomain to apex']
+    ] as const) {
+      await sendText(sender.page, body)
+      await expect(row(receiver.page, body)).toHaveCount(1)
+      await expect(
+        peerAcknowledgement(sender.page.locator('[data-message-id]').filter({ hasText: body }))
+      ).toBeVisible()
+    }
+    await openWidgetAt(b.page, subdomain)
+    await expect(row(b.page, 'Apex to subdomain')).toHaveCount(1)
+    await expect(row(b.page, oldText)).toHaveCount(0)
+    await expect(row(a.page, oldText)).toHaveCount(1)
+    for (const page of [a.page, b.page]) await page.getByRole('switch', { name: /local and global/i }).click()
+    await Promise.all([ready(a.page), ready(b.page)])
+    for (const [sender, receiver] of [
+      [a, b],
+      [b, a]
+    ] as const) {
+      const body = `GhostChat browser check ${crypto.randomUUID().slice(0, 10)}`
+      await sendText(sender.page, body)
+      await expect(row(receiver.page, body)).toHaveCount(1)
+      await expect(
+        peerAcknowledgement(sender.page.locator('[data-message-id]').filter({ hasText: body }))
+      ).toBeVisible()
+    }
+  } finally {
+    if (process.env.GHOSTCHAT_NATIVE_BROWSER === 'edge') {
+      await b.page.close()
+      await b.close()
+      await a.close()
+    } else {
+      await Promise.all([a.close(), b.close()])
+    }
+    await signaling?.close()
+  }
+})
+
+test('bounded relay-only or automatic WebRTC fallback with isolated TURN', async () => {
   test.skip(!process.env.GHOSTCHAT_TURN_FILE, 'A local TURN credential file is required')
   const impairment = process.env.GHOSTCHAT_TURN_IMPAIRMENT === '1'
   if (impairment) test.setTimeout(70_000)
@@ -787,6 +878,12 @@ test('bounded relay-only WebRTC with isolated TURN', async () => {
       await exchange('initial')
     }
     expect([...signaling.candidateTypes]).toEqual(['relay'])
+    if (process.env.GHOSTCHAT_TURN_FALLBACK_TEST === '1') {
+      expect(signaling.directCandidatesDropped).toBeGreaterThan(0)
+      console.log(
+        `Automatic ICE fallback delivered after suppressing ${signaling.directCandidatesDropped} direct candidates`
+      )
+    }
   } finally {
     await Promise.all([a.close(), b.close()])
     await signaling.close()
@@ -1240,6 +1337,95 @@ test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
     if ((await scope(a.page).getAttribute('aria-checked')) === 'false') await scope(a.page).press('Space')
     await copy(a.page, global)
     await copy(a.page, next)
+  } finally {
+    await Promise.all([a?.close(), b?.close()])
+    await signaling?.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('exact 0.8.0 and 0.8.1 share Global and upgrade origin-local history without bridging legacy Local', async () => {
+  const oldZip = process.env.GHOSTCHAT_080_ZIP
+  const newZip = process.env.GHOSTCHAT_081_ZIP
+  test.skip(!oldZip || !newZip, 'Exact 0.8.0 and 0.8.1 archives required')
+  test.setTimeout(85_000)
+  const signaling = process.env.GHOSTCHAT_MEASURE === 'live' ? undefined : await startSignaling(port)
+  const root = await mkdtemp(join(tmpdir(), 'ghostchat-081-upgrade-'))
+  const oldPackage = join(root, 'upgrade-path')
+  const newPackage = join(root, 'new-peer')
+  const directory = join(root, 'same-profile')
+  const hostname = `app.ghostchat-compat-${crypto.randomUUID().slice(0, 10)}.net`
+  const legacy = 'History created before the domain-room upgrade'
+  const privateRow = (page: Page) => page.locator('[data-message-id]').getByText(legacy, { exact: true })
+  const install = async (archive: string, folder: string) => {
+    await mkdir(folder, { recursive: true })
+    execFileSync('unzip', ['-q', resolve(archive), '-d', folder])
+  }
+  const open = async (profile: Awaited<ReturnType<typeof openProfile>>) => {
+    await profile.context.route(`https://${hostname}/**`, (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Upgrade fixture</title>' })
+    )
+    await openWidgetAt(profile.page, hostname)
+  }
+  let a: Awaited<ReturnType<typeof openProfile>> | undefined
+  let b: Awaited<ReturnType<typeof openProfile>> | undefined
+  try {
+    await Promise.all([install(oldZip!, oldPackage), install(newZip!, newPackage)])
+    a = await openProfile('legacy-subdomain', { directory, package: oldPackage, verifyWorker: true })
+    const extensionId = a.extensionId
+    b = await openProfile('unified-subdomain', { package: newPackage, verifyWorker: true })
+    await Promise.all([open(a), open(b)])
+    await expect(a.page.getByText('Waiting for peers', { exact: true })).toBeVisible()
+    await expect(b.page.getByText('Waiting for peers', { exact: true })).toBeVisible()
+    await sendText(a.page, legacy)
+    await expect(privateRow(a.page)).toHaveCount(1)
+    await expect(privateRow(b.page)).toHaveCount(0)
+    const scope = (page: Page) => page.getByRole('switch', { name: /local and global/i })
+    await Promise.all([scope(a.page).press('Space'), scope(b.page).press('Space')])
+    for (const [sender, receiver] of [
+      [a, b],
+      [b, a]
+    ] as const) {
+      const body = `GhostChat mixed Global ${crypto.randomUUID().slice(0, 10)}`
+      await expect(sender.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+      await sendText(sender.page, body)
+      await expect(receiver.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
+      await expect(
+        peerAcknowledgement(sender.page.locator('[data-message-id]').filter({ hasText: body }))
+      ).toBeVisible()
+    }
+    await expect
+      .poll(() =>
+        a!.worker.evaluate(async (text) => {
+          const records = await new Promise<unknown[]>((resolve) => {
+            const open = indexedDB.open('ghostchat')
+            open.onsuccess = () => {
+              const rows = open.result.transaction('history-v1').objectStore('history-v1').getAll()
+              rows.onsuccess = () => {
+                resolve(rows.result)
+                open.result.close()
+              }
+            }
+          })
+          return JSON.stringify(records).includes(text)
+        }, legacy)
+      )
+      .toBe(true)
+    await a.close()
+    a = undefined
+    await rm(oldPackage, { recursive: true })
+    await install(newZip!, oldPackage)
+    a = await openProfile('legacy-subdomain', { directory, package: oldPackage, seed: false, verifyWorker: true })
+    expect(a.extensionId).toBe(extensionId)
+    await open(a)
+    if ((await scope(a.page).getAttribute('aria-checked')) === 'true') await scope(a.page).press('Space')
+    await scope(b.page).press('Space')
+    await expect(privateRow(a.page)).toHaveCount(1)
+    await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
+    await expect(privateRow(b.page)).toHaveCount(0)
+    const fresh = 'New message after upgrade'
+    await sendText(a.page, fresh)
+    await expect(b.page.locator('[data-message-id]').getByText(fresh, { exact: true })).toHaveCount(1)
   } finally {
     await Promise.all([a?.close(), b?.close()])
     await signaling?.close()

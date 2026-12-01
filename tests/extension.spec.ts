@@ -238,13 +238,13 @@ function scopeControl(page: Page) {
   return {
     click: async () => (await target()).click(),
     press: async (key: string) => (await target()).press(key),
-    getAttribute: async (_name: 'aria-checked') => String(await selected()),
+    isGlobal: selected,
     locator: legacy.or(tab('Global')).first()
   }
 }
 
 async function expectGlobalScope(page: Page, checked: boolean) {
-  await expect.poll(() => scopeControl(page).getAttribute('aria-checked')).toBe(String(checked))
+  await expect.poll(() => scopeControl(page).isGlobal()).toBe(checked)
 }
 
 async function openWidget(page: Page, hostname: string) {
@@ -1360,7 +1360,7 @@ test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
     const next = `After same-ID upgrade ${site}`
     await exchange(a.page, b.page, next)
     await a.page.reload()
-    if ((await scope(a.page).getAttribute('aria-checked')) === 'false') await scope(a.page).press('Space')
+    if (!(await scope(a.page).isGlobal())) await scope(a.page).press('Space')
     await copy(a.page, global)
     await copy(a.page, next)
   } finally {
@@ -1444,7 +1444,7 @@ test('exact 0.8.0 and 0.8.1 share Global and upgrade origin-local history withou
     a = await openProfile('legacy-subdomain', { directory, package: oldPackage, seed: false, verifyWorker: true })
     expect(a.extensionId).toBe(extensionId)
     await open(a)
-    if ((await scope(a.page).getAttribute('aria-checked')) === 'true') await scope(a.page).press('Space')
+    if (await scope(a.page).isGlobal()) await scope(a.page).press('Space')
     await scope(b.page).press('Space')
     await expect(privateRow(a.page)).toHaveCount(1)
     await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })

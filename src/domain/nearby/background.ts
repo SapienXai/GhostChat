@@ -1,0 +1,278 @@
+import { browser, type Browser } from 'wxt/browser'
+import { getPublicKey, type Event } from 'nostr-tools/pure'
+import { RelayTransport, type RelayStatus } from '../decentralized/RelayTransport'
+import { openIdentity } from '../unified/background'
+import { seconds } from '../unified/protocol'
+import { displayName, MAX_TEXT, NEARBY_CHAT, NEARBY_PRESENCE, readNearby, signNearby } from './adapter'
+import { NEARBY_PORT, type NearbyInput, type NearbyOutput } from './channel'
+import { selectNearbyRelays, type RelayDirectory } from './directory'
+import { isRegion } from './region'
+
+type Port = Browser.runtime.Port
+type Pending = { event: Event; expires: number }
+
+class NearbyRoom {
+  readonly ports = new Set<Port>()
+  private readonly key: string
+  private readonly connections = new Map<string, RelayStatus>()
+  private readonly relays: RelayTransport[]
+  private readonly unsubscribe: (() => void)[] = []
+  private readonly seen = new Map<string, number>()
+  private readonly active = new Map<string, number>()
+  private readonly authors = new Map<string, { end: number; count: number }>()
+  private readonly pending = new Map<string, Pending>()
+  private readonly timer: ReturnType<typeof setInterval>
+  private lastPresence = 0
+  private nextPublish = 0
+
+  constructor(
+    readonly region: string,
+    private readonly secret: Uint8Array,
+    urls: string[]
+  ) {
+    this.key = getPublicKey(secret)
+    this.relays = urls.map(
+      (url) =>
+        new RelayTransport(
+          url,
+          (state) => {
+            this.connections.set(url, state)
+            this.status()
+          },
+          this.accepted
+        )
+    )
+    for (const relay of this.relays) {
+      this.unsubscribe.push(
+        relay.subscribe(
+          'bitchat-nearby',
+          {
+            kinds: [NEARBY_CHAT, NEARBY_PRESENCE],
+            '#g': [region],
+            limit: 0
+          },
+          this.receive
+        )
+      )
+    }
+    this.timer = setInterval(this.tick, 1500)
+  }
+
+  add(port: Port) {
+    this.ports.add(port)
+    this.status()
+  }
+
+  close() {
+    clearInterval(this.timer)
+    this.unsubscribe.forEach((close) => close())
+    this.relays.forEach((relay) => relay.close())
+    this.secret.fill(0)
+    this.pending.clear()
+  }
+
+  publish(port: Port, input: Extract<NearbyInput, { type: 'publish' }>) {
+    if (
+      typeof input.text !== 'string' ||
+      input.text.length > MAX_TEXT ||
+      typeof input.name !== 'string' ||
+      input.name.length > 32 ||
+      typeof input.manual !== 'boolean'
+    )
+      return
+    const text = input.text.trim()
+    if (!text) return
+    const now = Date.now()
+    if (now < this.nextPublish || this.pending.size >= 4 || !this.connected) {
+      port.postMessage({
+        type: 'error',
+        text: !this.connected
+          ? 'Connection unavailable. Try again when connected.'
+          : 'Wait a moment before posting again.'
+      } satisfies NearbyOutput)
+      return
+    }
+    this.nextPublish = now + 1200
+    const event = signNearby(this.region, this.secret, seconds(), {
+      text,
+      name: displayName(input.name),
+      manual: input.manual
+    })
+    this.pending.set(event.id, { event, expires: now + 12_000 })
+    this.seen.set(event.id, now + 180_000)
+    this.broadcast(
+      {
+        type: 'message',
+        message: {
+          id: event.id,
+          author: this.key,
+          name: displayName(input.name) || 'Guest',
+          text,
+          time: event.created_at * 1000,
+          own: true,
+          publication: 'Publishing'
+        }
+      },
+      port
+    )
+    this.relays.forEach((relay) => relay.publish(event))
+  }
+
+  private get connected() {
+    return [...this.connections.values()].filter((state) => state === 'subscribed').length
+  }
+
+  private status() {
+    this.broadcast({
+      type: 'status',
+      connected: this.connected,
+      observed: this.active.size,
+      offline: !navigator.onLine,
+      unavailable: this.connections.size > 0 && [...this.connections.values()].every((state) => state === 'unavailable')
+    })
+  }
+
+  private broadcast(message: NearbyOutput, publisher?: Port) {
+    for (const port of this.ports) {
+      try {
+        port.postMessage(port === publisher && message.type === 'message' ? { ...message, submitted: true } : message)
+      } catch {
+        // The disconnect handler releases the room when the last tab leaves.
+      }
+    }
+  }
+
+  private accepted = (id: string) => {
+    if (this.pending.delete(id)) this.broadcast({ type: 'publication', id, state: 'Published' })
+  }
+
+  private receive = (event: Event) => {
+    if (this.seen.has(event?.id) && !this.pending.has(event?.id)) return
+    const item = readNearby(event, this.region, seconds())
+    if (!item) return
+    if (item.author === this.key) {
+      this.accepted(item.id)
+      return
+    }
+    if (this.seen.has(item.id) || this.seen.size >= 720) return
+    const now = Date.now()
+    let author = this.authors.get(item.author)
+    if (!author || author.end <= now) {
+      if (!author && this.authors.size >= 128) return
+      author = { end: now + 10_000, count: 0 }
+      this.authors.set(item.author, author)
+    }
+    if (++author.count > 5) {
+      this.seen.set(item.id, now + 180_000)
+      return
+    }
+    this.seen.set(item.id, now + 180_000)
+    const observed = this.active.size
+    if (this.active.has(item.author) || observed < 128) {
+      const expiry = item.time + 150_000
+      this.active.set(item.author, Math.max(this.active.get(item.author) ?? 0, expiry))
+    }
+    if (this.active.size !== observed) this.status()
+    if (!item.presence) {
+      const { id, author, name, text, time } = item
+      this.broadcast({ type: 'message', message: { id, author, name, text, time, own: false } })
+    }
+  }
+
+  private tick = () => {
+    const now = Date.now()
+    const observed = this.active.size
+    for (const [id, expires] of this.active) if (expires <= now) this.active.delete(id)
+    for (const [id, expires] of this.seen) if (expires <= now) this.seen.delete(id)
+    for (const [id, author] of this.authors) if (author.end <= now) this.authors.delete(id)
+    if (this.active.size !== observed) this.status()
+    for (const [id, item] of this.pending) {
+      if (item.expires <= now) {
+        this.pending.delete(id)
+        this.broadcast({ type: 'publication', id, state: 'Publish unconfirmed' })
+      } else {
+        this.relays.forEach((relay) => relay.publish(item.event))
+      }
+    }
+    // Nearby presence is observable as a public geographic event only while joined.
+    if (this.connected && now >= this.lastPresence + 60_000) {
+      this.lastPresence = now
+      const presence = signNearby(this.region, this.secret, seconds())
+      this.relays.forEach((relay) => relay.publish(presence))
+    }
+  }
+}
+
+export function installNearby() {
+  let room: NearbyRoom | undefined
+  let waiting = false
+  let directory: RelayDirectory | undefined
+
+  browser.runtime.onConnect.addListener((port) => {
+    if (port.name !== NEARBY_PORT) return
+    const sender = port.sender
+    if (
+      sender?.id !== browser.runtime.id ||
+      sender.url !== browser.runtime.getURL('/nearby.html') ||
+      sender.frameId !== 0 ||
+      sender.tab?.id === undefined
+    ) {
+      port.disconnect()
+      return
+    }
+
+    let closed = false
+    let joining = false
+    let attached: NearbyRoom | undefined
+
+    port.onDisconnect.addListener(() => {
+      closed = true
+      attached?.ports.delete(port)
+      if (attached && !attached.ports.size && room === attached) {
+        room.close()
+        room = undefined
+      }
+    })
+    port.onMessage.addListener(async (input: NearbyInput) => {
+      if (closed || !input || typeof input !== 'object') return
+      if (attached && input.type === 'publish') attached.publish(port, input)
+      if (joining || attached || input.type !== 'join' || !isRegion(input.region)) return
+      joining = true
+      if (waiting || (room && (room.region !== input.region || room.ports.size >= 8))) {
+        port.postMessage({
+          type: 'error',
+          text: 'Nearby is already active in another tab. Leave that room to switch regions.',
+          terminal: true
+        } satisfies NearbyOutput)
+        return
+      }
+      if (!room) {
+        waiting = true
+        try {
+          directory ??= await fetch(browser.runtime.getURL('/nearby-relays.json')).then((response) => response.json())
+          const urls = selectNearbyRelays(input.region, directory!)
+          if (!urls.length) throw new Error('Nearby directory is empty')
+          if (closed) return
+          const secret = await openIdentity('bitchat-nearby:' + input.region)
+          if (closed) {
+            secret.fill(0)
+            return
+          }
+          room = new NearbyRoom(input.region, secret, urls)
+        } catch {
+          if (!closed)
+            port.postMessage({
+              type: 'error',
+              text: 'Nearby could not start. Leave and try again.',
+              terminal: true
+            } satisfies NearbyOutput)
+          return
+        } finally {
+          waiting = false
+        }
+      }
+      attached = room
+      attached.add(port)
+    })
+  })
+}

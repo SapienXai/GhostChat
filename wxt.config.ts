@@ -26,6 +26,7 @@ export default defineConfig({
     const common = {
       name: displayName,
       permissions: ['storage', 'notifications', 'tabs'],
+      optional_permissions: ['geolocation'],
       host_permissions: ['https://sapienx.app/*'],
       homepage_url: homepage,
       web_accessible_resources: [

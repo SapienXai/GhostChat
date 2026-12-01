@@ -3,6 +3,7 @@ import { useId, useImperativeHandle, useMemo, useRef, useState, useEffect, useCa
 import { CornerDownLeftIcon, XIcon } from 'lucide-react'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import MessageInput from '../../components/message-input'
+import { composerFrame, composerSend } from '../../components/composer-style'
 import EmojiButton from '../../components/emoji-button'
 import { Button } from '@/components/ui/button'
 import { MESSAGE_MAX_LENGTH, WEB_RTC_MAX_MESSAGE_SIZE } from '@/constants/config'
@@ -501,7 +502,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
           </Button>
         </div>
       )}
-      <div className="flex items-end gap-0.5 rounded-xl border border-slate-200 bg-slate-50 p-1 focus-within:border-sky-600 dark:border-slate-700 dark:bg-slate-950 dark:focus-within:border-sky-400">
+      <div className={composerFrame}>
         <MessageInput
           ref={shareRef}
           className="flex-1"
@@ -525,7 +526,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
         <ImageButton disabled={inputLoading} onSelect={handleInjectImage} />
         <Button
           type="button"
-          className="h-9 rounded-lg bg-sky-800 text-xs text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
+          className={composerSend}
           size="sm"
           onClick={(event) => handleSend(event.nativeEvent.isTrusted)}
         >

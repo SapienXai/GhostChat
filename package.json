@@ -1,7 +1,7 @@
 {
   "name": "ghost-chat",
   "displayName": "GhostChat",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "GhostChat adds peer-to-peer site and global chat, Web3 context, and site risk signals to your browser.",
   "type": "module",
   "scripts": {

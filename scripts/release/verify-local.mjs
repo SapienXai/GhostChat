@@ -35,6 +35,14 @@ for (const [browser, mv] of Object.entries({ chrome: 3, edge: 3, firefox: 2 })) 
     'tabs'
   ])
   assert(paths.has(manifest.options_ui.page))
+  assert.deepEqual(manifest.optional_permissions, ['geolocation'])
+  for (const path of ['nearby.html', 'nearby-relays.json', 'nearby-relays-LICENSE.txt']) {
+    assert(paths.has(path))
+    const resources = manifest.web_accessible_resources.flatMap((entry) =>
+      typeof entry === 'string' ? [entry] : entry.resources
+    )
+    assert(!resources.includes(path))
+  }
   const background = mv === 3 ? [manifest.background.service_worker] : manifest.background.scripts
   if (mv === 3) assert.equal(manifest.background.service_worker, `background-${version}.js`)
   for (const path of [...background, ...manifest.content_scripts.flatMap((script) => script.js)])

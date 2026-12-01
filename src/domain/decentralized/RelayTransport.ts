@@ -4,7 +4,7 @@ import { MAX_FRAME_LENGTH } from './envelope'
 export const RELAYS = ['wss://nos.lol', 'wss://nostr.oxtr.dev', 'wss://relay.ditto.pub'] as const
 export type RelayUrl = (typeof RELAYS)[number]
 export type RelayStatus = 'connecting' | 'subscribed' | 'unavailable' | 'offline'
-type Filter = { kinds: number[]; limit: number; '#p'?: string[]; '#t'?: string[] }
+type Filter = { kinds: number[]; limit: number; '#p'?: string[]; '#t'?: string[]; '#g'?: string[] }
 type Subscription = { filter: Filter; receive: (event: Event) => void }
 
 export class RelayTransport {
@@ -21,7 +21,7 @@ export class RelayTransport {
   private readonly published = new Set<string>()
 
   constructor(
-    readonly url: RelayUrl,
+    readonly url: string,
     private readonly status: (state: RelayStatus) => void,
     private readonly accepted: (id: string) => void = () => {}
   ) {

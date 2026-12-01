@@ -1,6 +1,14 @@
 import { sharedSiteInfo } from '@/utils/sharedSiteInfo'
 import { useId, useRef, type FC } from 'react'
-import { CornerUpLeftIcon, EllipsisIcon, ExternalLinkIcon, ThumbsDownIcon, ThumbsUpIcon } from 'lucide-react'
+import {
+  BanIcon,
+  CornerUpLeftIcon,
+  EllipsisIcon,
+  ExternalLinkIcon,
+  ThumbsDownIcon,
+  ThumbsUpIcon,
+  VolumeXIcon
+} from 'lucide-react'
 import LikeButton from './like-button'
 import FormatDate from './format-date'
 import { deliveryLabel, MessageDelivery } from './message-delivery'
@@ -24,6 +32,9 @@ export interface MessageItemProps {
   onHateChange?: (checked: boolean) => void
   onReply?: (message: NormalMessage) => void
   onReplyNavigate?: (messageId: string) => void
+  plainText?: boolean
+  onMuteAuthor?: () => void
+  onBlockAuthor?: () => void
   className?: string
 }
 
@@ -158,13 +169,19 @@ const MessageItem: FC<MessageItemProps> = (props) => {
               )}
               <div className="flex min-w-0 gap-1.5">
                 <div className="min-w-0 [overflow-wrap:anywhere]">
-                  <Markdown>{content}</Markdown>
+                  {props.plainText ? (
+                    <p dir="auto" className="whitespace-pre-wrap text-sm">
+                      {content}
+                    </p>
+                  ) : (
+                    <Markdown>{content}</Markdown>
+                  )}
                 </div>
                 {compactDelivery && <MessageDelivery state={delivery} />}
               </div>
               {delivery && !compactDelivery && <MessageDelivery state={delivery} />}
             </div>
-            {(canReact || canReply) && (
+            {(canReact || canReply || props.onMuteAuthor || props.onBlockAuthor) && (
               <ActionMenu>
                 <ActionMenuTrigger asChild>
                   <Button
@@ -190,6 +207,18 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                     props.onReply?.(props.data)
                   }}
                 >
+                  {props.onMuteAuthor && (
+                    <ActionMenuItem onSelect={props.onMuteAuthor}>
+                      <VolumeXIcon aria-hidden="true" />
+                      Mute identity
+                    </ActionMenuItem>
+                  )}
+                  {props.onBlockAuthor && (
+                    <ActionMenuItem onSelect={props.onBlockAuthor}>
+                      <BanIcon aria-hidden="true" />
+                      Block identity
+                    </ActionMenuItem>
+                  )}
                   {canReply && (
                     <ActionMenuItem
                       onSelect={() => {

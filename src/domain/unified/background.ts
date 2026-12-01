@@ -14,7 +14,7 @@ const MAX_TABS = 32
 
 const ensureIdentity = () => update<Uint8Array>('root', (existing) => existing ?? generateSecretKey(), identity)
 
-async function openIdentity(topic: string) {
+export async function openIdentity(topic: string) {
   await ensureIdentity()
   const root = await get<Uint8Array>('root', identity)
   if (!root) throw new Error('GhostChat identity is unavailable')

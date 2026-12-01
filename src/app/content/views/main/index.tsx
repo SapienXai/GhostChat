@@ -24,6 +24,8 @@ import type { RoomScope } from '@/domain/externs/ChatRoom'
 import { ENABLE_GHOST_TOWN_CTA } from '@/constants/config'
 import { GLOBAL_LOBBY_ROOM_ID, createDomainRoomId, exactRoomHostname } from '@/utils/roomRouting'
 import seedDomains from '@/data/seedDomains.json'
+import { EVENT } from '@/constants/event'
+import { messenger } from '@/messenger'
 
 export type MainTab = 'chat' | 'discover'
 type DiscoverFilter = 'rooms' | 'trending' | 'new-rising'
@@ -352,34 +354,45 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
             </Button>
           ))}
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={isGlobalScope}
-          aria-label="Switch between local and global chat"
-          onClick={() => {
-            onTabChange('chat')
-            handleScopeChange(isGlobalScope ? 'local' : 'global')
-          }}
-          className="grid h-7 shrink-0 grid-cols-2 items-center rounded-md bg-slate-100 p-0.5 text-[11px] font-medium text-slate-600 focus-visible:outline-2 focus-visible:outline-sky-700 dark:bg-slate-800 dark:text-slate-300 dark:focus-visible:outline-sky-300"
-        >
-          <span
-            className={cn(
-              'px-1.5 py-0.5',
-              !isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
-            )}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            className="h-7 rounded-md px-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:focus-visible:outline-sky-300"
+            onClick={(event) => {
+              if (event.nativeEvent.isTrusted) void messenger.sendMessage(EVENT.NEARBY_OPEN, undefined).catch(() => {})
+            }}
           >
-            Local
-          </span>
-          <span
-            className={cn(
-              'px-1.5 py-0.5',
-              isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
-            )}
+            Nearby
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isGlobalScope}
+            aria-label="Switch between local and global chat"
+            onClick={() => {
+              onTabChange('chat')
+              handleScopeChange(isGlobalScope ? 'local' : 'global')
+            }}
+            className="grid h-7 shrink-0 grid-cols-2 items-center rounded-md bg-slate-100 p-0.5 text-[11px] font-medium text-slate-600 focus-visible:outline-2 focus-visible:outline-sky-700 dark:bg-slate-800 dark:text-slate-300 dark:focus-visible:outline-sky-300"
           >
-            Global
-          </span>
-        </button>
+            <span
+              className={cn(
+                'px-1.5 py-0.5',
+                !isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
+              )}
+            >
+              Local
+            </span>
+            <span
+              className={cn(
+                'px-1.5 py-0.5',
+                isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
+              )}
+            >
+              Global
+            </span>
+          </button>
+        </div>
       </div>
       <section
         id="ghostchat-view-chat"

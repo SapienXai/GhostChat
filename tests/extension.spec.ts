@@ -3725,3 +3725,78 @@ test('unified relay room stays connected with a shared connection budget', async
     await Promise.all(profiles.map((profile) => profile.close()))
   }
 })
+
+test('Nearby manual selection requires consent and stays separate from Website chat', async () => {
+  test.skip(baseline, 'Older package does not have Nearby')
+  const user = await openProfile('nearby-privacy')
+  const settings = user.context.pages()[0]!
+  try {
+    await settings.getByRole('link', { name: 'Nearby', exact: true }).click()
+    const join = settings.getByRole('button', { name: 'Join Nearby' })
+    await expect(settings.getByRole('heading', { name: 'Nearby' })).toBeVisible()
+    await expect(settings.getByRole('log', { name: 'Nearby messages' })).toHaveCount(0)
+    const permission = () =>
+      settings.evaluate(async () => {
+        const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+        return chrome.permissions.contains({ permissions: ['geolocation'] })
+      })
+    expect(await permission()).toBe(false)
+    await settings.getByRole('combobox', { name: 'Choose a city' }).selectOption({ label: 'Istanbul, Türkiye' })
+    await expect(join).toBeDisabled()
+    await settings.getByRole('checkbox', { name: 'I understand that joining shares', exact: false }).check()
+    await expect(join).toBeEnabled()
+    expect(await permission()).toBe(false)
+    await settings.getByRole('checkbox', { name: 'I understand that joining shares', exact: false }).uncheck()
+    await expect(join).toBeDisabled()
+    await openWidget(user.page, 'room-a')
+    const nearbyOpened = user.context.waitForEvent('page')
+    await user.page.getByRole('button', { name: 'Nearby', exact: true }).click()
+    const nearby = await nearbyOpened
+    await expect(nearby.getByRole('heading', { name: 'Nearby' })).toBeVisible()
+    await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+    await expect(user.page.getByRole('switch', { name: /local and global/i })).toBeVisible()
+  } finally {
+    await user.close()
+  }
+})
+
+test('exact Nearby candidate exchanges public messages on real relays', async () => {
+  test.skip(process.env.GHOSTCHAT_NEARBY_LIVE !== '1', 'Requires public relay publication')
+  test.setTimeout(75_000)
+  const first = await openProfile('nearby-first')
+  const second = await openProfile('nearby-second')
+  const [pageA, pageB] = [first.context.pages()[0]!, second.context.pages()[0]!]
+  async function joinNearby(page: Page) {
+    await page.getByRole('link', { name: 'Nearby', exact: true }).click()
+    await page.getByRole('combobox', { name: 'Choose a city' }).selectOption({ label: 'Longyearbyen, Norway' })
+    await page.getByRole('checkbox').check()
+    await page.getByRole('button', { name: 'Join Nearby' }).click()
+    await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 20_000 })
+  }
+  try {
+    await Promise.all([joinNearby(pageA), joinNearby(pageB)])
+    for (const [sender, recipient] of [
+      [pageA, pageB],
+      [pageB, pageA]
+    ] as const) {
+      const nonce = 'Synthetic GhostChat Nearby interoperability check ' + crypto.randomUUID().slice(0, 12)
+      await sender.getByRole('textbox', { name: 'Nearby message' }).fill(nonce)
+      await sender.getByRole('button', { name: 'Post' }).click()
+      await expect(
+        recipient.getByRole('log', { name: 'Nearby messages' }).getByText(nonce, { exact: true })
+      ).toHaveCount(1, { timeout: 20_000 })
+      const message = sender.getByText(nonce, { exact: true }).locator('xpath=ancestor::*[@data-message-id]/..')
+      await expect(message.getByText('Published', { exact: true })).toBeVisible()
+    }
+    await pageB.getByRole('button', { name: 'Actions for message from Guest' }).click()
+    await pageB.getByRole('menuitem', { name: 'Block identity' }).click()
+    await expect(pageB.getByText('Guest blocked', { exact: false })).toBeVisible()
+    await pageB.getByRole('button', { name: 'Undo' }).click()
+    await expect(pageB.getByText('Guest blocked', { exact: false })).toHaveCount(0)
+    await pageB.getByRole('button', { name: 'Leave' }).click()
+    await expect(pageB.getByRole('log', { name: 'Nearby messages' })).toHaveCount(0)
+    await expect(pageB.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+  } finally {
+    await Promise.allSettled([first.close(), second.close()])
+  }
+})

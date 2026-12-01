@@ -5,6 +5,7 @@ import type { Browser } from 'wxt/browser'
 import { createHistoryStore, historyRevisionKey, isHistoryKey } from '@/domain/impls/historyStore'
 import { parseChatMessage, SendType } from '@/domain/protocol/chat'
 import { parseWebUrl } from '@/utils/sharedSiteInfo'
+import { installNearby } from '@/domain/nearby/background'
 import { installUnifiedRooms } from '@/domain/unified/background'
 import { createDomainRoomId, GLOBAL_LOBBY_ROOM_ID, normalizeRoomHostname } from '@/utils/roomRouting'
 
@@ -15,6 +16,7 @@ export default defineBackground({
   type: 'module',
   main() {
     installUnifiedRooms()
+    installNearby()
     const history = createHistoryStore()
     const pendingNotifications = new Set<string>()
     messenger.onMessage(EVENT.HISTORY_STORAGE, async ({ data, sender }) => {
@@ -37,6 +39,17 @@ export default defineBackground({
 
     messenger.onMessage(EVENT.OPTIONS_PAGE_OPEN, async ({ sender }) => {
       if (sender.id === browser.runtime.id) await browser.runtime.openOptionsPage()
+    })
+
+    messenger.onMessage(EVENT.NEARBY_OPEN, async ({ sender }) => {
+      if (
+        sender.id !== browser.runtime.id ||
+        sender.frameId !== 0 ||
+        sender.tab?.id === undefined ||
+        !parseWebUrl(sender.url)
+      )
+        return
+      await browser.tabs.create({ url: browser.runtime.getURL('/nearby.html') })
     })
 
     messenger.onMessage(EVENT.ROOM_FALLBACK_OPTIONS, async ({ data, sender }) => {

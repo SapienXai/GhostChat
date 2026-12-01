@@ -25,7 +25,13 @@ export default function App() {
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
               <GhostIcon className="size-5" aria-hidden="true" />
             </span>
-            <h1 className="text-2xl font-semibold tracking-tight">GhostChat settings</h1>
+            <h1 className="flex-1 text-2xl font-semibold tracking-tight">GhostChat settings</h1>
+            <a
+              href="nearby.html"
+              className="text-sm font-medium text-sky-800 underline-offset-4 hover:underline dark:text-sky-300"
+            >
+              Nearby
+            </a>
           </header>
           <RoomFallback />
           <ProfileForm />

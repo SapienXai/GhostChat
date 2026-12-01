@@ -1,9 +1,9 @@
 import { type FC, type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from 'react'
-import { CompassIcon, MessageCircleIcon } from 'lucide-react'
+import { CompassIcon, EarthIcon, Globe2Icon, MapPinIcon } from 'lucide-react'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import { Button } from '@/components/ui/button'
 
-import MessageList, { type MessageListHandle } from '../../components/message-list'
+import MessageList, { type MessageListHandle, type TimelinePosition } from '../../components/message-list'
 import { DeliveryAnnouncements } from '../../components/message-delivery'
 import MessageItem from '../../components/message-item'
 import PromptItem from '../../components/prompt-item'
@@ -30,9 +30,11 @@ import { messenger } from '@/messenger'
 export type MainTab = 'chat' | 'discover'
 type DiscoverFilter = 'rooms' | 'trending' | 'new-rising'
 const tabs = [
-  { value: 'chat', label: 'Chat', Icon: MessageCircleIcon },
+  { value: 'local', label: 'Website', Icon: Globe2Icon },
+  { value: 'global', label: 'Global', Icon: EarthIcon },
   { value: 'discover', label: 'Discover', Icon: CompassIcon }
 ] as const
+type Destination = (typeof tabs)[number]['value']
 const filters = [
   { value: 'rooms', label: 'Rooms' },
   { value: 'trending', label: 'Trending' },
@@ -81,96 +83,107 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   const activeLocalRoomId = useRemeshQuery(chatRoomDomain.query.ActiveLocalRoomIdQuery())
   const currentDomainRoomId = createDomainRoomId(siteInfo.hostname)
   const _messageList = useRemeshQuery(messageListDomain.query.ListQuery())
-  const localMessageList = _messageList
-    .map((message) => {
-      if (message.type === MessageType.Normal) {
-        const likeUsers = Array.isArray(message.likeUsers) ? message.likeUsers : []
-        const hateUsers = Array.isArray(message.hateUsers) ? message.hateUsers : []
-        const virtualUser = virtualUserList.find((user) => user.userId === message.userId)
-        const fallbackFromInfo = (() => {
-          if (!virtualUser) return undefined
-          if (typeof message.peerId === 'string') {
-            const byPeer = virtualUser.fromInfos.find((fromInfo) => fromInfo.peerId === message.peerId)
-            if (byPeer) return byPeer
+  const localMessageList = useMemo(
+    () =>
+      _messageList
+        .map((message) => {
+          if (message.type === MessageType.Normal) {
+            const likeUsers = Array.isArray(message.likeUsers) ? message.likeUsers : []
+            const hateUsers = Array.isArray(message.hateUsers) ? message.hateUsers : []
+            const virtualUser = virtualUserList.find((user) => user.userId === message.userId)
+            const fallbackFromInfo = (() => {
+              if (!virtualUser) return undefined
+              if (typeof message.peerId === 'string') {
+                const byPeer = virtualUser.fromInfos.find((fromInfo) => fromInfo.peerId === message.peerId)
+                if (byPeer) return byPeer
+              }
+              return virtualUser.fromInfos[0]
+            })()
+            const mergedFromInfo =
+              message.fromInfo &&
+              typeof message.fromInfo.href === 'string' &&
+              typeof message.fromInfo.hostname === 'string' &&
+              typeof message.fromInfo.origin === 'string' &&
+              typeof message.fromInfo.title === 'string'
+                ? message.fromInfo
+                : fallbackFromInfo
+            return {
+              ...message,
+              username:
+                typeof message.username === 'string' && message.username.trim().length > 0
+                  ? message.username
+                  : 'Unknown',
+              userAvatar: typeof message.userAvatar === 'string' ? message.userAvatar : '',
+              body: typeof message.body === 'string' ? message.body : '',
+              atUsers: Array.isArray(message.atUsers) ? message.atUsers : [],
+              fromInfo: mergedFromInfo,
+              likeUsers,
+              hateUsers,
+              like: likeUsers.some((likeUser) => likeUser.userId === userInfo?.id),
+              hate: hateUsers.some((hateUser) => hateUser.userId === userInfo?.id)
+            }
           }
-          return virtualUser.fromInfos[0]
-        })()
-        const mergedFromInfo =
-          message.fromInfo &&
-          typeof message.fromInfo.href === 'string' &&
-          typeof message.fromInfo.hostname === 'string' &&
-          typeof message.fromInfo.origin === 'string' &&
-          typeof message.fromInfo.title === 'string'
-            ? message.fromInfo
-            : fallbackFromInfo
-        return {
+          return {
+            ...message,
+            username:
+              typeof message.username === 'string' && message.username.trim().length > 0 ? message.username : 'Unknown',
+            userAvatar: typeof message.userAvatar === 'string' ? message.userAvatar : '',
+            body: typeof message.body === 'string' ? message.body : ''
+          }
+        })
+        .filter((message) => {
+          if (message.type === MessageType.Normal && message.roomScope === 'global') {
+            return false
+          }
+
+          if (typeof message.localRoomId === 'string') {
+            return message.localRoomId === activeLocalRoomId
+          }
+
+          return activeLocalRoomId === currentDomainRoomId
+        })
+        .toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id)),
+    [_messageList, activeLocalRoomId, currentDomainRoomId, userInfo?.id, virtualUserList]
+  )
+  const globalMessageList = useMemo(
+    () =>
+      globalTextMessageList
+        .map((message) => ({
           ...message,
           username:
             typeof message.username === 'string' && message.username.trim().length > 0 ? message.username : 'Unknown',
           userAvatar: typeof message.userAvatar === 'string' ? message.userAvatar : '',
           body: typeof message.body === 'string' ? message.body : '',
           atUsers: Array.isArray(message.atUsers) ? message.atUsers : [],
-          fromInfo: mergedFromInfo,
-          likeUsers,
-          hateUsers,
-          like: likeUsers.some((likeUser) => likeUser.userId === userInfo?.id),
-          hate: hateUsers.some((hateUser) => hateUser.userId === userInfo?.id)
-        }
-      }
-      return {
-        ...message,
-        username:
-          typeof message.username === 'string' && message.username.trim().length > 0 ? message.username : 'Unknown',
-        userAvatar: typeof message.userAvatar === 'string' ? message.userAvatar : '',
-        body: typeof message.body === 'string' ? message.body : ''
-      }
-    })
-    .filter((message) => {
-      if (message.type === MessageType.Normal && message.roomScope === 'global') {
-        return false
-      }
+          fromInfo:
+            message.fromInfo &&
+            typeof message.fromInfo.href === 'string' &&
+            typeof message.fromInfo.hostname === 'string' &&
+            typeof message.fromInfo.origin === 'string' &&
+            typeof message.fromInfo.title === 'string'
+              ? message.fromInfo
+              : undefined,
+          likeUsers: [],
+          hateUsers: [],
+          like: false,
+          hate: false
+        }))
+        .toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id)),
+    [globalTextMessageList]
+  )
+  const localCombinedMessageList = useMemo(() => {
+    const localScopedGlobalMessageList =
+      activeLocalRoomId !== currentDomainRoomId
+        ? []
+        : globalMessageList.filter((message) => {
+            const origin = message.fromInfo?.origin
+            const hostname = message.fromInfo?.hostname
+            if (typeof origin === 'string' && origin.length) {
+              return origin === siteInfo.origin
+            }
+            return typeof hostname === 'string' && hostname.length ? hostname === siteInfo.hostname : false
+          })
 
-      if (typeof message.localRoomId === 'string') {
-        return message.localRoomId === activeLocalRoomId
-      }
-
-      return activeLocalRoomId === currentDomainRoomId
-    })
-    .toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
-  const globalMessageList = globalTextMessageList
-    .map((message) => ({
-      ...message,
-      username:
-        typeof message.username === 'string' && message.username.trim().length > 0 ? message.username : 'Unknown',
-      userAvatar: typeof message.userAvatar === 'string' ? message.userAvatar : '',
-      body: typeof message.body === 'string' ? message.body : '',
-      atUsers: Array.isArray(message.atUsers) ? message.atUsers : [],
-      fromInfo:
-        message.fromInfo &&
-        typeof message.fromInfo.href === 'string' &&
-        typeof message.fromInfo.hostname === 'string' &&
-        typeof message.fromInfo.origin === 'string' &&
-        typeof message.fromInfo.title === 'string'
-          ? message.fromInfo
-          : undefined,
-      likeUsers: [],
-      hateUsers: [],
-      like: false,
-      hate: false
-    }))
-    .toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
-  const localScopedGlobalMessageList =
-    activeLocalRoomId !== currentDomainRoomId
-      ? []
-      : globalMessageList.filter((message) => {
-          const origin = message.fromInfo?.origin
-          const hostname = message.fromInfo?.hostname
-          if (typeof origin === 'string' && origin.length) {
-            return origin === siteInfo.origin
-          }
-          return typeof hostname === 'string' && hostname.length ? hostname === siteInfo.hostname : false
-        })
-  const localCombinedMessageList = (() => {
     const merged = new Map<string, (typeof localMessageList)[number]>()
     for (const message of localScopedGlobalMessageList) {
       merged.set(message.id, message)
@@ -179,8 +192,11 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
       merged.set(message.id, message)
     }
     return [...merged.values()].toSorted((a, b) => a.sendTime - b.sendTime || a.id.localeCompare(b.id))
-  })()
+  }, [activeLocalRoomId, currentDomainRoomId, globalMessageList, localMessageList, siteInfo.hostname, siteInfo.origin])
 
+  const dateByIndex = useMemo(() => {
+    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+  }, [])
   const messageList = roomScope === 'global' ? globalMessageList : localCombinedMessageList
 
   const handleLikeChange = (messageId: string) => {
@@ -208,6 +224,18 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   }
 
   const listRef = useRef<MessageListHandle>(null)
+  const timelinePositions = useRef(new Map<string, TimelinePosition>())
+  const timelineKey = roomScope === 'global' ? 'global' : activeLocalRoomId
+  const selectedDestination = activeTab === 'discover' ? 'discover' : roomScope
+  const selectDestination = (destination: Destination) => {
+    if (destination === 'discover') {
+      onTabChange('discover')
+    } else {
+      handleScopeChange(destination)
+      onTabChange('chat')
+    }
+  }
+  const openNearby = () => void messenger.sendMessage(EVENT.NEARBY_OPEN, undefined).catch(() => {})
   const messageIndices = useMemo(() => new Map(messageList.map((message, index) => [message.id, index])), [messageList])
   const handleReplyNavigate = (messageId: string) => {
     const index = messageIndices.get(messageId)
@@ -271,22 +299,35 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   }
 
   const changeTabByKey = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const next = {
-      ArrowRight: activeTab === 'chat' ? 'discover' : 'chat',
-      ArrowLeft: activeTab === 'chat' ? 'discover' : 'chat',
-      Home: 'chat',
-      End: 'discover'
-    }[event.key] as MainTab | undefined
-    if (!next) return
+    const index = tabs.findIndex((tab) => tab.value === event.currentTarget.dataset.destination)
+    const direction = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!direction && event.key !== 'Home' && event.key !== 'End') return
     event.preventDefault()
-    onTabChange(next)
-    getRootNode().querySelector<HTMLButtonElement>(`#ghostchat-tab-${next}`)?.focus()
+    const next =
+      tabs[
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? tabs.length - 1
+            : (index + direction + tabs.length) % tabs.length
+      ]!
+    selectDestination(next.value)
+    getRootNode().querySelector<HTMLButtonElement>(`#ghostchat-tab-${next.value}`)?.focus()
   }
 
   const renderMessage = (message: (typeof messageList)[number], index: number) => {
+    const time = new Date(message.sendTime)
+    const previousTime = new Date(messageList[index - 1]?.sendTime ?? Number.NaN)
+    const dateDivider = Number.isFinite(time.getTime()) && time.toDateString() !== previousTime.toDateString()
+    const divider = dateDivider && index > 0 && (
+      <div className="gc-muted flex items-center gap-2 px-2 pb-1 pt-3 text-[11px] before:h-px before:flex-1 before:bg-[var(--gc-line)] after:h-px after:flex-1 after:bg-[var(--gc-line)]">
+        <time dateTime={time.toISOString()}>{dateByIndex.format(time)}</time>
+      </div>
+    )
     if (message.type === MessageType.Normal) {
       const previous = messageList[index - 1]
       const grouped =
+        !dateDivider &&
         previous?.type === MessageType.Normal &&
         previous.userId === message.userId &&
         previous.username === message.username &&
@@ -295,28 +336,34 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
         message.sendTime - previous.sendTime <= MESSAGE_GROUP_GAP_MS
 
       return (
-        <MessageItem
-          key={message.id}
-          data={message}
-          grouped={grouped}
-          index={index}
-          like={message.like}
-          hate={message.hate}
-          isOwnMessage={message.userId === userInfo?.id}
-          showSourceInfo={roomScope === 'global' || message.roomScope === 'global'}
-          onLikeChange={
-            roomScope === 'local' && message.roomScope !== 'global' ? () => handleLikeChange(message.id) : undefined
-          }
-          onHateChange={
-            roomScope === 'local' && message.roomScope !== 'global' ? () => handleHateChange(message.id) : undefined
-          }
-          onReply={() => {
-            handleReplyTarget(message)
-            focusComposer()
-          }}
-          onReplyNavigate={message.reply && messageIndices.has(message.reply.id) ? handleReplyNavigate : undefined}
-          className="motion-safe:duration-200 motion-safe:animate-in motion-safe:fade-in-0"
-        />
+        <div key={message.id}>
+          {divider}
+          <MessageItem
+            data={message}
+            grouped={grouped}
+            index={index}
+            like={message.like}
+            hate={message.hate}
+            isOwnMessage={message.userId === userInfo?.id}
+            showSourceInfo={roomScope === 'global' || message.roomScope === 'global'}
+            onLikeChange={
+              roomScope === 'local' && message.roomScope !== 'global' ? () => handleLikeChange(message.id) : undefined
+            }
+            onHateChange={
+              roomScope === 'local' && message.roomScope !== 'global' ? () => handleHateChange(message.id) : undefined
+            }
+            onReply={() => {
+              handleReplyTarget(message)
+              focusComposer()
+            }}
+            onReplyNavigate={message.reply && messageIndices.has(message.reply.id) ? handleReplyNavigate : undefined}
+            className={
+              index === messageList.length - 1
+                ? 'motion-safe:duration-150 motion-safe:animate-in motion-safe:fade-in-0'
+                : undefined
+            }
+          />
+        </div>
       )
     } else {
       return (
@@ -331,75 +378,49 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-2 dark:border-slate-800 dark:bg-slate-900">
-        <div role="tablist" aria-label="GhostChat" className="flex min-w-0 gap-1">
+      <nav
+        aria-label="GhostChat destinations"
+        className="gc-toolbar flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5"
+      >
+        <div role="tablist" aria-label="GhostChat" className="grid min-w-0 flex-1 grid-cols-3 gap-0.5">
           {tabs.map(({ value, label, Icon }) => (
             <Button
               key={value}
               id={`ghostchat-tab-${value}`}
+              data-destination={value}
               type="button"
               role="tab"
-              aria-selected={activeTab === value}
-              aria-controls={`ghostchat-view-${value}`}
-              tabIndex={activeTab === value ? 0 : -1}
+              aria-selected={selectedDestination === value}
+              aria-controls={value === 'discover' ? 'ghostchat-view-discover' : 'ghostchat-view-chat'}
+              tabIndex={selectedDestination === value ? 0 : -1}
               variant="ghost"
-              className={cn(
-                'h-10 shrink rounded-none border-b-2 border-transparent px-2 text-xs text-slate-600 dark:text-slate-300',
-                activeTab === value && 'border-sky-700 text-sky-900 dark:border-sky-300 dark:text-sky-200'
-              )}
+              className="gc-rail-button h-8 justify-center gap-1 rounded-lg px-1 text-[11px] font-semibold has-[>svg]:px-1"
               onKeyDown={changeTabByKey}
-              onClick={() => onTabChange(value)}
+              onClick={() => selectDestination(value)}
             >
-              <Icon data-icon="inline-start" aria-hidden="true" /> {label}
+              <Icon className="gc-rail-icon size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{label}</span>
             </Button>
           ))}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            className="h-7 rounded-md px-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:focus-visible:outline-sky-300"
-            onClick={(event) => {
-              if (event.nativeEvent.isTrusted) void messenger.sendMessage(EVENT.NEARBY_OPEN, undefined).catch(() => {})
-            }}
-          >
-            Nearby
-          </button>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isGlobalScope}
-            aria-label="Switch between local and global chat"
-            onClick={() => {
-              onTabChange('chat')
-              handleScopeChange(isGlobalScope ? 'local' : 'global')
-            }}
-            className="grid h-7 shrink-0 grid-cols-2 items-center rounded-md bg-slate-100 p-0.5 text-[11px] font-medium text-slate-600 focus-visible:outline-2 focus-visible:outline-sky-700 dark:bg-slate-800 dark:text-slate-300 dark:focus-visible:outline-sky-300"
-          >
-            <span
-              className={cn(
-                'px-1.5 py-0.5',
-                !isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
-              )}
-            >
-              Local
-            </span>
-            <span
-              className={cn(
-                'px-1.5 py-0.5',
-                isGlobalScope && 'rounded bg-white text-sky-900 shadow-xs dark:bg-slate-700 dark:text-sky-100'
-              )}
-            >
-              Global
-            </span>
-          </button>
-        </div>
-      </div>
+        <Button
+          type="button"
+          variant="ghost"
+          title="Open Nearby in a GhostChat tab"
+          className="gc-rail-button h-8 shrink-0 gap-1 rounded-lg px-1.5 text-[11px] font-semibold has-[>svg]:px-1.5"
+          onClick={(event) => {
+            if (event.nativeEvent.isTrusted) openNearby()
+          }}
+        >
+          <MapPinIcon className="size-3.5" aria-hidden="true" /> Nearby
+        </Button>
+      </nav>
       <section
         id="ghostchat-view-chat"
         role="tabpanel"
-        aria-labelledby="ghostchat-tab-chat"
+        aria-labelledby={`ghostchat-tab-${roomScope}`}
         hidden={activeTab !== 'chat'}
-        className="flex min-h-0 flex-1 flex-col"
+        className={cn('min-h-0 flex-1 flex-col', activeTab === 'chat' && 'flex')}
       >
         {historyStatus && (
           <p role="status" className="shrink-0 px-3 py-1 text-xs text-slate-600 dark:text-slate-300">
@@ -407,7 +428,9 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
           </p>
         )}
         <MessageList
-          key={`history:${isGlobalScope ? 'global' : activeLocalRoomId}`}
+          key={`history:${timelineKey}`}
+          positions={timelinePositions.current}
+          room={timelineKey}
           ref={listRef}
           messages={messageList}
           renderMessage={renderMessage}
@@ -429,16 +452,13 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
                   )
                 }}
                 onJoinGlobal={handleJoinGlobalLobby}
+                onNearby={openNearby}
               />
             )
           }
         />
         {!historyStatus && (
-          <DeliveryAnnouncements
-            key={roomScope === 'global' ? roomScope : activeLocalRoomId}
-            messages={messageList}
-            userId={userInfo?.id}
-          />
+          <DeliveryAnnouncements key={`receipt:${timelineKey}`} messages={messageList} userId={userInfo?.id} />
         )}
         {children}
       </section>
@@ -447,7 +467,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
         role="tabpanel"
         aria-labelledby="ghostchat-tab-discover"
         hidden={activeTab !== 'discover'}
-        className="flex min-h-0 flex-1 flex-col"
+        className={cn('min-h-0 flex-1 flex-col', activeTab === 'discover' && 'flex')}
       >
         {activeTab === 'discover' && (
           <>
@@ -466,9 +486,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
                 </Button>
               ))}
             </div>
-            <p className="px-4 pt-1 text-xs text-slate-600 dark:text-slate-300">
-              Sites open in a new tab. Return to this page for your current chat.
-            </p>
+            <p className="px-4 pt-1 text-xs text-slate-600 dark:text-slate-300">Rooms open in a new tab.</p>
             {filter === 'rooms' ? (
               <DiscoverRooms
                 activeRooms={activeRooms}

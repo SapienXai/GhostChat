@@ -25,7 +25,7 @@ import {
 } from './simulated-presence'
 
 const panelStyle =
-  'max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-y-auto rounded-xl border-slate-200 bg-white p-3 text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 motion-reduce:animate-none'
+  'max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] gc-menu overflow-y-auto p-3 motion-reduce:animate-none'
 const subtext = 'text-xs text-slate-600 dark:text-slate-300'
 
 function SimulatedGroup({ label, characters }: { label: string; characters: SimulatedPresenceCharacter[] }) {
@@ -113,9 +113,9 @@ export default function Header({ onConnectionSettings }: { onConnectionSettings?
   const risk = getRiskAssessment({ siteInfo: site, web3, walletInfo: wallet })
 
   return (
-    <header className="shrink-0 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+    <header className="gc-toolbar shrink-0 border-b px-3 py-2.5">
       <div className="flex min-w-0 items-center gap-1">
-        <Avatar className="mr-1 size-8 shrink-0 rounded-lg bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+        <Avatar className="gc-icon-tile mr-1.5 size-9 shrink-0 rounded-[11px]">
           {!isGlobal && <AvatarImage src={site.icon} alt="" />}
           <AvatarFallback className="rounded-lg bg-transparent">
             <Globe2Icon className="size-4" aria-hidden="true" />
@@ -160,7 +160,7 @@ export default function Header({ onConnectionSettings }: { onConnectionSettings?
               )}
             </PopoverContent>
           </Popover>
-          <div className="flex flex-wrap items-center gap-x-1.5">
+          <div className="flex flex-wrap items-center gap-x-1">
             <span
               role="status"
               className={cn(subtext, 'inline-flex items-center gap-1.5 whitespace-nowrap')}

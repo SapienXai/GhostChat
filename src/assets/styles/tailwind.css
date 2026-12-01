@@ -116,15 +116,6 @@
   --animate-meteor: meteor 5s linear infinite;
   --animate-pulse: pulse var(--duration) ease-out infinite;
 
-  @keyframes shimmer {
-    0% {
-      --shimmer-angle: 0deg;
-    }
-    100% {
-      --shimmer-angle: 360deg;
-    }
-  }
-
   @keyframes meteor {
     0% {
       transform: rotate(var(--angle)) translateX(0);
@@ -160,8 +151,173 @@
   }
 }
 
-@property --shimmer-angle {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
+/* Product surfaces shared by the widget and extension-owned pages. */
+:root,
+#app {
+  --gc-canvas: #eeedf3;
+  --gc-surface: #fbfaff;
+  --gc-raised: #ffffff;
+  --gc-ink: #201b2b;
+  --gc-muted: #625a71;
+  --gc-line: #ded9e7;
+  --gc-accent: #563c95;
+  --gc-on-accent: #fff;
+  --gc-hover: #efeaf8;
+  --gc-selected: #eae0fa;
+  --gc-own: #ece3fb;
+  --gc-own-border: #d7c7ef;
+  --gc-focus: #7255b5;
+  --gc-unread: #b6602f;
+  --gc-radius: 16px;
+  --gc-fast: 150ms;
+}
+.dark,
+#app.dark {
+  --gc-canvas: #17141e;
+  --gc-surface: #201c29;
+  --gc-raised: #292433;
+  --gc-ink: #f5effb;
+  --gc-muted: #beb3cd;
+  --gc-line: #3b3348;
+  --gc-accent: #d2bafa;
+  --gc-on-accent: #25183b;
+  --gc-hover: #352d42;
+  --gc-selected: #3a2c50;
+  --gc-own: #3c2d53;
+  --gc-own-border: #57416e;
+  --gc-focus: #c4a9f5;
+  --gc-unread: #ffb66e;
+}
+.gc-page,
+.gc-widget,
+.gc-menu {
+  color: var(--gc-ink);
+  color-scheme: light;
+  background: var(--gc-canvas);
+  accent-color: var(--gc-accent);
+}
+.dark :is(.gc-page, .gc-widget, .gc-menu),
+.gc-page.dark {
+  color-scheme: dark;
+}
+.gc-widget {
+  container-type: inline-size;
+  border: 1px solid var(--gc-line);
+  border-radius: var(--gc-radius);
+  box-shadow: 0 15px 38px -17px rgb(25 16 37 / 48%);
+}
+.gc-surface,
+.gc-toolbar,
+.gc-menu {
+  background: var(--gc-surface);
+  border-color: var(--gc-line);
+}
+.gc-menu {
+  border: 1px solid var(--gc-line);
+  border-radius: 12px;
+  box-shadow: 0 9px 24px -10px rgb(22 13 33 / 45%);
+}
+.gc-muted {
+  color: var(--gc-muted);
+}
+.gc-primary,
+.gc-launcher {
+  background: var(--gc-accent);
+  color: var(--gc-on-accent);
+  transition:
+    transform var(--gc-fast) ease,
+    filter var(--gc-fast) ease;
+}
+.gc-primary:hover,
+.gc-launcher:hover {
+  background: var(--gc-accent);
+  color: var(--gc-on-accent);
+  filter: brightness(0.92);
+}
+.gc-primary:active,
+.gc-launcher:active {
+  transform: scale(0.97);
+}
+.gc-launcher {
+  display: grid;
+  place-items: center;
+  box-shadow: 0 5px 13px -5px rgb(38 15 63 / 55%);
+}
+.gc-unread {
+  background: var(--gc-unread);
+  border: 2px solid var(--gc-surface);
+}
+.gc-rail-button {
+  min-width: 0;
+  border: 1px solid transparent;
+  color: var(--gc-muted);
+  transition:
+    background-color var(--gc-fast) ease,
+    color var(--gc-fast) ease;
+}
+.gc-rail-button:hover {
+  background: var(--gc-hover);
+  color: var(--gc-ink);
+}
+.gc-rail-button[aria-selected='true'],
+.gc-rail-button[aria-pressed='true'] {
+  background: var(--gc-selected);
+  color: var(--gc-accent);
+}
+.gc-icon-tile {
+  color: var(--gc-accent);
+  background: var(--gc-selected);
+}
+.gc-message {
+  background: var(--gc-raised);
+  border-color: var(--gc-line);
+  color: var(--gc-ink);
+}
+.gc-message-own {
+  background: var(--gc-own);
+  border-color: var(--gc-own-border);
+}
+.gc-field,
+.gc-composer {
+  border: 1px solid var(--gc-line);
+  background: var(--gc-raised);
+  color: var(--gc-ink);
+}
+.gc-field::placeholder {
+  color: var(--gc-muted);
+}
+.gc-field:focus,
+.gc-composer:focus-within,
+:is(.gc-page, #app) :focus-visible {
+  outline: 2px solid var(--gc-focus);
+  outline-offset: 1px;
+}
+.gc-resize {
+  color: var(--gc-muted);
+  background: var(--gc-surface);
+  opacity: 0.38;
+}
+.gc-resize:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+:is(.gc-page, #app) ::selection {
+  color: var(--gc-ink);
+  background: var(--gc-selected);
+}
+@media (prefers-reduced-motion: reduce) {
+  .gc-launcher,
+  .gc-primary,
+  .gc-rail-button {
+    transition: none;
+  }
+  .gc-launcher:active,
+  .gc-primary:active {
+    transform: none;
+  }
+}
+
+@container (max-width: 345px) {
+  .gc-rail-icon {
+    display: none;
+  }
 }

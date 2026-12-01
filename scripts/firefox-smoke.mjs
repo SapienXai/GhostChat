@@ -55,7 +55,7 @@ async function openFirefox(label) {
   await joinButton.click()
   await expect(joinButton).toHaveCount(0)
   await expect(fixture.page.getByRole('button', { name: 'Site signals' })).toBeVisible()
-  await expect(fixture.page.getByRole('tab', { name: 'Chat', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(fixture.page.getByRole('tab', { name: 'Website', exact: true })).toHaveAttribute('aria-selected', 'true')
   return fixture
 }
 
@@ -78,7 +78,7 @@ try {
     await exchange(a, b, localBody)
     await exchange(b, a, `${localBody} return`)
     for (const peer of [a, b]) {
-      await peer.page.getByRole('switch', { name: /local and global/i }).click()
+      await peer.page.getByRole('tab', { name: 'Global', exact: true }).click()
       await peer.page.getByRole('button', { name: /^\d+ (?:person|people) here$/ }).click()
       await expect(peer.page.getByText('Simulated bots', { exact: true })).toBeVisible()
       await expect(peer.page.getByText('Simulated AI', { exact: true })).toBeVisible()

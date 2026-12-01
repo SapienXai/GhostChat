@@ -23,9 +23,17 @@ export interface MessageListHandle {
 interface MessageListProps<T extends Message> {
   messages: readonly T[]
   renderMessage: (message: T, index: number) => ReactNode
+  room?: string
+  positions?: Map<string, TimelinePosition>
   empty?: ReactNode
   footer?: ReactNode
   ref?: Ref<MessageListHandle>
+}
+
+export interface TimelinePosition {
+  anchor?: VisibleAnchor
+  following: boolean
+  lastSeen?: string
 }
 
 interface VisibleAnchor {
@@ -55,16 +63,32 @@ const windowComponents = { Footer: WindowFooter }
 export default function MessageList<T extends Message>({
   messages,
   renderMessage,
+  room,
+  positions,
   empty,
   footer,
   ref
 }: MessageListProps<T>) {
+  const initialPosition = useRef(room ? positions?.get(room) : undefined)
   const scrollRef = useRef<HTMLElement | null>(null)
   const virtualRef = useRef<VirtuosoHandle>(null)
-  const visibleAnchor = useRef<VisibleAnchor>(undefined)
+  const visibleAnchor = useRef(initialPosition.current?.anchor)
   const lastFocused = useRef<HTMLElement>(null)
-  const followingIntent = useRef(true)
-  const [followBottom, setFollowBottom] = useState(true)
+  const followingIntent = useRef(initialPosition.current?.following ?? true)
+  const [followBottom, setFollowBottom] = useState(followingIntent.current)
+  const lastSeen = useRef(initialPosition.current?.lastSeen)
+  if (followBottom) lastSeen.current = messages.at(-1)?.id
+  const seenIndex = messages.findIndex((message) => message.id === lastSeen.current)
+  const unread = !followBottom && seenIndex >= 0 ? messages.length - seenIndex - 1 : 0
+
+  const remember = (element: HTMLElement, following: boolean) => {
+    followingIntent.current = following
+    visibleAnchor.current = following ? undefined : readVisibleAnchor(element)
+    if (room && positions) {
+      if (!positions.has(room) && positions.size >= 32) positions.delete(positions.keys().next().value!)
+      positions.set(room, { anchor: visibleAnchor.current, following, lastSeen: lastSeen.current })
+    }
+  }
   const windowed = messages.length > WINDOW_THRESHOLD
   const [start, setStart] = useState({ messages, index: 1_000_000 })
 
@@ -99,9 +123,8 @@ export default function MessageList<T extends Message>({
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget
     const following = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
-    followingIntent.current = following
     setFollowBottom(following)
-    visibleAnchor.current = following ? undefined : readVisibleAnchor(el)
+    remember(el, following)
   }
 
   useLayoutEffect(() => {
@@ -120,6 +143,16 @@ export default function MessageList<T extends Message>({
     return () => observer.disconnect()
   }, [followBottom, windowed])
 
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current
+    const anchor = initialPosition.current?.anchor
+    if (windowed || !scroller || !anchor || !messages.length) return
+    const row = scroller.querySelector(`[data-message-id="${CSS.escape(anchor.id)}"]`)
+    if (row)
+      scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + anchor.offset
+    initialPosition.current = undefined
+  }, [messages.length, windowed])
+
   const jumpToLatest = () => {
     scrollRef.current?.focus({ preventScroll: true })
     if (windowed) {
@@ -136,7 +169,7 @@ export default function MessageList<T extends Message>({
       onScrollCapture={(event) => {
         const el = event.target
         if (windowed && el instanceof HTMLElement && el === scrollRef.current) {
-          followingIntent.current = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
+          remember(el, el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD)
         }
       }}
       onFocusCapture={(event) => {
@@ -196,11 +229,13 @@ export default function MessageList<T extends Message>({
         <Button
           type="button"
           onClick={jumpToLatest}
+          aria-label="Latest messages"
           size="xs"
           variant="outline"
-          className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-white shadow-sm dark:bg-slate-900"
+          className="gc-surface absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
         >
-          <ArrowDownIcon data-icon="inline-start" aria-hidden="true" /> Latest messages
+          <ArrowDownIcon data-icon="inline-start" aria-hidden="true" />{' '}
+          {unread > 0 ? `${unread} new · Latest messages` : 'Latest messages'}
         </Button>
       )}
     </div>

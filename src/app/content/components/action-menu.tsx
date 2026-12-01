@@ -110,7 +110,7 @@ function ActionMenuContent({ className, onCloseAutoFocus, ...props }: ComponentP
         sideOffset={4}
         collisionPadding={8}
         className={cn(
-          'z-infinity max-h-[var(--radix-popover-content-available-height)] min-w-32 overflow-y-auto rounded-lg border border-slate-200 bg-white p-1 text-slate-800 shadow-lg outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100',
+          'gc-menu z-infinity max-h-[var(--radix-popover-content-available-height)] min-w-32 overflow-y-auto p-1 outline-none',
           className
         )}
         onKeyDown={handleMenuKey}

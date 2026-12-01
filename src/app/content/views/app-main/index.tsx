@@ -1,8 +1,10 @@
-import { type ReactNode, type FC, useEffect, useRef, type WheelEvent as ReactWheelEvent } from 'react'
-import useResizable from '@/hooks/useResizable'
+import { type ReactNode, type FC, useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react'
+import { usePointerGesture } from '@/hooks/usePointerGesture'
+import { clampLauncher, clampPanelWidth } from '@/utils/widgetGeometry'
+import { GripVerticalIcon } from 'lucide-react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import AppStatusDomain from '@/domain/AppStatus'
-import { useRemeshDomain, useRemeshQuery } from 'remesh-react'
+import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import { cn } from '@/utils'
 import useWindowResize from '@/hooks/useWindowResize'
 
@@ -49,27 +51,32 @@ const normalizeWheelDelta = (event: WheelEvent) => {
 const AppMain: FC<AppMainProps> = ({ children, className }) => {
   const appStatusDomain = useRemeshDomain(AppStatusDomain())
   const appOpenStatus = useRemeshQuery(appStatusDomain.query.OpenQuery())
-  const { x, y } = useRemeshQuery(appStatusDomain.query.PositionQuery())
-
-  const { width } = useWindowResize()
-
-  const isOnRightSide = x >= width / 2 + 50
-
-  const { size, setRef } = useResizable({
-    initSize: Math.max(375, width / 6),
-    maxSize: Math.max(Math.min(750, width / 3), 375),
-    minSize: Math.max(375, width / 6),
-    direction: isOnRightSide ? 'left' : 'right'
-  })
-
-  // Leave room above the 56px launcher so it cannot cover the composer.
-  const launcherClearance = 60
-  const panelTop = 32
+  const send = useRemeshSend()
+  const position = useRemeshQuery(appStatusDomain.query.PositionQuery())
+  const storedWidth = useRemeshQuery(appStatusDomain.query.PanelWidthQuery())
+  const { width, height } = useWindowResize()
+  const { x, y } = clampLauncher(position.x, position.y, width, height)
+  const [previewWidth, setPreviewWidth] = useState<number>()
+  const resizeFrom = useRef(0)
+  const resizeTo = useRef(0)
+  const right = x >= width / 2
+  const panelWidth = clampPanelWidth(previewWidth ?? storedWidth, width)
   const reduceMotion = useReducedMotion()
-  const panelWidth = Math.min(size, Math.max(0, width - 16))
-  const anchorX = isOnRightSide
-    ? Math.max(panelWidth + 8, Math.min(x, width - 8))
-    : Math.max(8, Math.min(x, width - panelWidth - 8))
+  const above = y - 54
+  const below = height - y - 18
+  const panelHeight = Math.min(660, Math.max(0, Math.max(above, below) - 8))
+  const panelTop = above >= below ? above - panelHeight : y + 10
+  const panelLeft = Math.max(8, Math.min(right ? x + 22 - panelWidth : x - 22, width - panelWidth - 8))
+  const resize = usePointerGesture<HTMLButtonElement>(
+    (dx) => {
+      resizeTo.current = clampPanelWidth(resizeFrom.current + (right ? -dx : dx), width)
+      setPreviewWidth(resizeTo.current)
+    },
+    (cancelled) => {
+      if (!cancelled) send(appStatusDomain.command.UpdatePanelWidthCommand(resizeTo.current))
+      setPreviewWidth(undefined)
+    }
+  )
   const containerRef = useRef<HTMLDivElement | null>(null)
   const handleWheelCapture = (event: ReactWheelEvent<HTMLDivElement>) => {
     const container = event.currentTarget
@@ -143,31 +150,44 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
           aria-label="GhostChat panel"
           role="region"
           data-ghostchat-panel="true"
-          initial={reduceMotion ? false : { opacity: 0, y: 6, x: isOnRightSide ? '-100%' : '0' }}
-          animate={{ opacity: 1, y: 0, x: isOnRightSide ? '-100%' : '0' }}
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 10 }}
           transition={{ duration: reduceMotion ? 0 : 0.18, ease: 'easeOut' }}
           onWheelCapture={handleWheelCapture}
           style={{
             width: panelWidth,
-            height: Math.max(0, Math.min(640, y - launcherClearance - panelTop)),
-            left: anchorX,
-            top: panelTop,
-            bottom: `calc(100vh - ${y}px + ${launcherClearance}px)`
+            height: panelHeight,
+            left: panelLeft,
+            top: panelTop
           }}
-          className={cn(
-            'fixed z-infinity mt-auto flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-300 bg-slate-50 font-sans text-slate-900 shadow-[0_18px_64px_-24px_rgba(15,23,42,0.55)] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100',
-            className
-          )}
+          className={cn('gc-widget fixed z-infinity flex min-w-0 flex-col overflow-hidden font-sans', className)}
         >
           {children}
-          <div
-            ref={setRef}
-            className={cn(
-              'absolute inset-y-3 z-infinity w-1 cursor-ew-resize rounded-xl bg-slate-300/65 opacity-0 shadow transition-opacity duration-200 ease-in hover:opacity-100 dark:bg-slate-600/85',
-              isOnRightSide ? '-left-0.5' : '-right-0.5'
-            )}
-          ></div>
+          {width >= 520 && (
+            <button
+              type="button"
+              aria-label="Resize GhostChat"
+              title="Resize GhostChat · use arrow keys"
+              {...resize}
+              onPointerDown={(event) => {
+                resizeFrom.current = panelWidth
+                resize.onPointerDown(event)
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+                event.preventDefault()
+                const delta = (event.key === 'ArrowRight' ? 16 : -16) * (right ? -1 : 1)
+                send(appStatusDomain.command.UpdatePanelWidthCommand(clampPanelWidth(panelWidth + delta, width)))
+              }}
+              className={cn(
+                'gc-resize absolute top-1/2 z-10 grid h-12 w-4 -translate-y-1/2 touch-none cursor-ew-resize place-items-center rounded-sm',
+                right ? 'left-0' : 'right-0'
+              )}
+            >
+              <GripVerticalIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

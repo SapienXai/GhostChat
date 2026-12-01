@@ -1,0 +1,31 @@
+# GhostChat design system
+
+GhostChat uses a restrained violet accent over ink-toned neutrals. Website, Global, Nearby and Settings share color, shape, text and control conventions. The launcher’s static Ghost icon carries the accent with a compact unread dot.
+
+## Surfaces and color
+
+| Purpose                               | Light                 | Dark                  |
+| ------------------------------------- | --------------------- | --------------------- |
+| Canvas and chat timeline              | `#eeedf3`             | `#17141e`             |
+| Toolbar and primary surface           | `#fbfaff`             | `#201c29`             |
+| Raised controls and incoming messages | `#ffffff`             | `#292433`             |
+| Primary text                          | `#201b2b`             | `#f5effb`             |
+| Secondary text                        | `#625a71`             | `#beb3cd`             |
+| Border                                | `#ded9e7`             | `#3b3348`             |
+| Accent and focus                      | `#563c95` / `#7255b5` | `#d2bafa` / `#c4a9f5` |
+| Own message                           | `#ece3fb`             | `#3c2d53`             |
+
+The CSS variables and shared component rules live in `src/assets/styles/tailwind.css`. The widget’s shadow root contains its layout and styles. The existing system font, Lucide icon vocabulary and Radix overlays keep the extension self-contained. The panel has a 16px radius. Fields and inline controls use 8–12px corners. Chrome, Edge and Firefox use a local font stack without external fetches.
+
+## Interaction conventions
+
+- Use labeled Website and Global tabs for explicit scope changes. Discover is part of the same tab strip. Nearby opens or focuses an extension-owned tab. Narrow widgets prioritize the destination labels. Tabs support arrow keys, Home and End.
+- The launcher handles mouse, touch and pen through pointer capture. Alt plus the arrow keys moves it. The panel presents a horizontal resize handle where the viewport has room. The handle also supports arrow keys. Position and preferred width survive reload. A narrower viewport clamps the visible panel without saving over the preferred geometry.
+- The existing grouped timeline and virtualization remain in place. Date changes separate groups. Explicit room switches remember the visible anchor for the current widget session. New arrivals stay below the reading position and appear in the Latest messages control. Drafts stay keyed to their originating scope.
+- New messages receive a short opacity transition, panel open and close animate transform and opacity, and routine controls use 150ms transitions. Reduced motion removes these transitions. The closed launcher has no video or repeating animation.
+- Nearby has one-time location, country and city filters, favorites and recent manual selections. Favorites and recents stay in extension-local storage. The nickname is explicit and scoped to the Nearby page. The transcript clears on leaving. Nearby publication means acceptance by the public network. Website and Global receipts are peer-verified.
+- Settings groups Profile, Appearance, Chat & notifications, Privacy, Advanced and About. The existing room-specific consent and advanced Private Network remain available.
+
+## Nearby geographic data
+
+The bundled dataset contains 1,251 place entries across 218 country and territory labels. It derives from the public-domain Natural Earth 1:50m simple populated places dataset, tag 5.1.2 at `f1890d9f152c896d250a77557a5751a93d494776`. The bundle retains city and country labels and coordinates rounded to four decimals. The 0.11 preset coordinates take precedence where names match, preserving their channel selection. The full data loads only in the extension-owned picker. The coordinate data represents public city reference points. Only the agreed geohash is shared when the user joins. [Source dataset](https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_50m_populated_places_simple.geojson) · [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/)

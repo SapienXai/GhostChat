@@ -293,7 +293,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
     }
 
     if (e.key === 'Enter' && !(e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)) {
-      if (isComposing.current) return
+      if (isComposing.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
 
       if (autoCompleteListShow && autoCompleteList.length) {
         handleInjectAtSyntax(selectedUser.username)
@@ -433,7 +433,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
   const root = getRootNode()
 
   return (
-    <div className="relative shrink-0 border-t border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+    <div className="gc-toolbar relative shrink-0 border-t px-3 py-2">
       <div className="mb-1 flex items-center justify-between gap-2 px-1">
         <p title={target} className="min-w-0 truncate text-[11px] text-slate-600 dark:text-slate-300">
           To <span className="font-medium text-slate-900 dark:text-slate-100">{target}</span>

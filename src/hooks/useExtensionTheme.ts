@@ -10,7 +10,7 @@ const subscribe = (notify: () => void) => {
 }
 const noSubscription = () => () => {}
 
-export default function useExtensionTheme(theme: UserInfo['themeMode'] = 'light') {
+export default function useExtensionTheme(theme: UserInfo['themeMode'] = 'system') {
   const dark = useSyncExternalStore(theme === 'system' ? subscribe : noSubscription, systemIsDark)
   return theme === 'system' ? (dark ? 'dark' : 'light') : theme
 }

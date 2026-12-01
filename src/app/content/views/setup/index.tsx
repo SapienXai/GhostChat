@@ -55,7 +55,7 @@ export default function Setup({ hostname }: { hostname: string }) {
       name: username,
       avatar,
       createTime: Date.now(),
-      themeMode: 'light',
+      themeMode: 'system',
       danmakuEnabled: true,
       notificationEnabled: true,
       notificationType: 'all',
@@ -66,9 +66,9 @@ export default function Setup({ hostname }: { hostname: string }) {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <form onSubmit={join} className="mx-auto flex min-h-full max-w-[360px] flex-col justify-center gap-5 p-5">
+      <form onSubmit={join} className="mx-auto flex min-h-full max-w-[360px] flex-col justify-center gap-4 px-5 py-6">
         <div>
-          <div className="mb-4 grid size-9 place-items-center rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+          <div className="gc-icon-tile mb-4 grid size-11 place-items-center rounded-[14px]">
             <GhostIcon className="size-5" aria-hidden="true" />
           </div>
           <h1 className="text-xl font-semibold tracking-tight">Chat on this site</h1>
@@ -77,7 +77,7 @@ export default function Setup({ hostname }: { hostname: string }) {
             Pick a public name and join this site’s room.
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-900">
+        <div className="gc-surface rounded-xl border p-3">
           <label className="mb-2 block text-xs font-medium" htmlFor="ghostchat-setup-name">
             Display name
           </label>
@@ -124,10 +124,7 @@ export default function Setup({ hostname }: { hostname: string }) {
           People in the room can see your name, avatar and messages. Direct connections may reveal your network address
           to peers. Sharing site activity in Global is off by default.
         </p>
-        <Button
-          type="submit"
-          className="h-10 bg-sky-800 text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
-        >
+        <Button type="submit" className="gc-primary h-10">
           Join Local chat
         </Button>
       </form>

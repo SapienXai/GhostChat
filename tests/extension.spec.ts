@@ -61,6 +61,7 @@ async function openProfile(
     reduceMotion?: boolean
     hasTouch?: boolean
     blockedHosts?: string[]
+    recordVideo?: string
   } = {}
 ) {
   const profile = settings.directory ?? (await mkdtemp(join(tmpdir(), 'ghostchat-e2e-')))
@@ -99,6 +100,7 @@ async function openProfile(
       hasTouch: settings.hasTouch,
       reducedMotion: settings.reduceMotion ? 'reduce' : undefined,
       viewport: { width: 1120, height: 800 },
+      recordVideo: settings.recordVideo ? { dir: settings.recordVideo, size: { width: 480, height: 800 } } : undefined,
       args: [
         ...fixtureArgs,
         ...(settings.blockedHosts?.length
@@ -225,6 +227,26 @@ function internalOptions(workerUrl: string, origin: string) {
   return origin === 'null' ? new URL('/options.html', workerUrl).href : `${origin}/options.html`
 }
 
+function scopeControl(page: Page) {
+  const legacy = page.getByRole('switch', { name: /local and global/i })
+  const tab = (scope: 'Global' | 'Website') => page.getByRole('tab', { name: scope, exact: true })
+  const selected = async () => {
+    if (await legacy.count()) return (await legacy.getAttribute('aria-checked')) === 'true'
+    return (await page.locator('ghost-chat textarea').first().getAttribute('aria-label')) === 'Message to Global lobby'
+  }
+  const target = async () => ((await legacy.count()) ? legacy : tab((await selected()) ? 'Website' : 'Global'))
+  return {
+    click: async () => (await target()).click(),
+    press: async (key: string) => (await target()).press(key),
+    getAttribute: async (_name: 'aria-checked') => String(await selected()),
+    locator: legacy.or(tab('Global')).first()
+  }
+}
+
+async function expectGlobalScope(page: Page, checked: boolean) {
+  await expect.poll(() => scopeControl(page).getAttribute('aria-checked')).toBe(String(checked))
+}
+
 async function openWidget(page: Page, hostname: string) {
   return await openWidgetAt(page, `${hostname}.ghostchat-test.example`)
 }
@@ -232,7 +254,7 @@ async function openWidget(page: Page, hostname: string) {
 async function openWidgetAt(page: Page, hostname: string) {
   const started = performance.now()
   await page.goto(`https://${hostname}/private?session=fixture-secret#private-fragment`)
-  const launcher = page.locator('ghost-chat button:has(video)')
+  const launcher = page.locator('ghost-chat button[data-ghostchat-launcher], ghost-chat button:has(video)')
   await launcher.waitFor()
   if (!(await page.locator('ghost-chat textarea').isVisible())) await launcher.click()
   await expect(page.locator('ghost-chat textarea')).toBeVisible()
@@ -392,7 +414,7 @@ test('first run reaches Local chat and keeps the Local and Global drafts separat
     await profile.page.getByRole('button', { name: 'Randomize name and avatar' }).click()
     await name.fill('First Reader')
     await profile.page.getByRole('button', { name: 'Join Local chat' }).click()
-    const chat = profile.page.getByRole('tab', { name: 'Chat', exact: true })
+    const chat = profile.page.getByRole('tab', { name: /^(?:Chat|Website)$/ })
     const discover = profile.page.getByRole('tab', { name: 'Discover' })
     await expect(chat).toHaveAttribute('aria-selected', 'true')
     await expect(profile.page.getByText(/^(?:Waiting for peers|P2P Waiting Peer)$/)).toBeVisible()
@@ -407,19 +429,19 @@ test('first run reaches Local chat and keeps the Local and Global drafts separat
     await local.dispatchEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, composed: true })
     await expect(profile.page.locator('[data-message-id]')).toHaveCount(0)
     await local.fill('Local draft only')
-    const scope = profile.page.getByRole('switch', { name: /local and global/i })
+    const scope = scopeControl(profile.page)
     await scope.click()
     const global = profile.page.getByRole('textbox', { name: 'Message to Global lobby' })
     await expect(global).toHaveValue('')
     await global.fill('Global draft only')
     await scope.click()
     await expect(local).toHaveValue('Local draft only')
-    await chat.press('ArrowRight')
+    await chat.press('End')
     await expect(discover).toBeFocused()
     await expect(discover).toHaveAttribute('aria-selected', 'true')
     await expect(profile.page.getByRole('heading', { name: 'Suggested rooms' })).toBeVisible()
     await expect(local).toBeHidden()
-    await discover.press('ArrowLeft')
+    await discover.press('Home')
     await expect(local).toHaveValue('Local draft only')
     await profile.page.getByRole('button', { name: 'Close GhostChat' }).click()
     await profile.page.getByRole('button', { name: 'Open GhostChat', exact: true }).click()
@@ -495,7 +517,7 @@ test('packaged widget startup and resource sample', async () => {
       await expect(user.page.getByRole('button', { name: 'Site signals', exact: true })).toBeVisible()
       if (!benchmark) {
         for (const scope of ['Local', 'Global']) {
-          if (scope === 'Global') await user.page.getByRole('switch', { name: /local and global/i }).click()
+          if (scope === 'Global') await scopeControl(user.page).click()
           await user.page.getByRole('button', { name: /^\d+ (?:person|people) here$/ }).click()
           await expect(user.page.getByText('Simulated bots', { exact: true })).toBeVisible()
           await expect(user.page.getByText('Simulated AI', { exact: true })).toBeVisible()
@@ -554,7 +576,7 @@ test('independent profiles exchange 100 messages with WebRTC, isolate domain roo
     expect(await messagesInStorage(a.options, 'room-a', localKey)).not.toContain('only-in-room-b')
 
     for (const page of [a.page, b.page]) {
-      await page.getByRole('switch', { name: /local and global/i }).click()
+      await scopeControl(page).click()
     }
     await Promise.all(
       [a.page, b.page].map((page) =>
@@ -601,7 +623,7 @@ test('independent profiles exchange 100 messages with WebRTC, isolate domain roo
     })
     await a.page.reload()
     await openWidget(a.page, 'room-a')
-    await expect(a.page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'false')
+    await expectGlobalScope(a.page, false)
     await expect(b.page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
     await sendText(a.page, 'opt-in discovery message')
     await expect.poll(() => messagesInStorage(b.options, 'room-b', globalKey)).toContain('opt-in discovery message')
@@ -753,7 +775,7 @@ test('domain and subdomain exchange live messages without replaying earlier orig
     await expect(row(b.page, 'Apex to subdomain')).toHaveCount(1)
     await expect(row(b.page, oldText)).toHaveCount(0)
     await expect(row(a.page, oldText)).toHaveCount(1)
-    for (const page of [a.page, b.page]) await page.getByRole('switch', { name: /local and global/i }).click()
+    for (const page of [a.page, b.page]) await scopeControl(page).click()
     await Promise.all([ready(a.page), ready(b.page)])
     for (const [sender, receiver] of [
       [a, b],
@@ -928,7 +950,7 @@ test('long-running two-profile lifecycle and message soak', async () => {
     const sentMessages = { local: new Set<string>(), global: new Set<string>() }
     while (Date.now() - start < minutes * 60_000) {
       if (iteration && iteration % 3 === 0) {
-        for (const { page } of [a, b]) await page.getByRole('switch', { name: /local and global/i }).click()
+        for (const { page } of [a, b]) await scopeControl(page).click()
         useGlobal = !useGlobal
       }
       if (iteration && iteration % 5 === 0) {
@@ -1110,7 +1132,7 @@ test('exact published Chrome ZIP upgrades in place across two origins', async ()
       await expect
         .poll(async () => JSON.stringify((await legacyHistory(a!.page)).values))
         .toContain(`legacy exchange ${index}`)
-      const launcher = a.page.locator('ghost-chat button:has(video)')
+      const launcher = a.page.locator('ghost-chat button[data-ghostchat-launcher], ghost-chat button:has(video)')
       const readWidget = () =>
         a!.page.evaluate((key) => {
           const legacyKey = Object.keys(localStorage).find(
@@ -1269,7 +1291,7 @@ test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
       const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
       return (await chrome.storage.local.get(key))[key]
     }, `GHOST_CHAT:https://${site}.ghostchat-test.example:GHOST_CHAT_APP_STATUS`)
-  const scope = (page: Page) => page.getByRole('switch', { name: /local and global/i })
+  const scope = (page: Page) => scopeControl(page)
   const ready = (page: Page) => expect(page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 30_000 })
   const copy = (page: Page, body: string) =>
     expect(page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1)
@@ -1384,7 +1406,7 @@ test('exact 0.8.0 and 0.8.1 share Global and upgrade origin-local history withou
     await sendText(a.page, legacy)
     await expect(privateRow(a.page)).toHaveCount(1)
     await expect(privateRow(b.page)).toHaveCount(0)
-    const scope = (page: Page) => page.getByRole('switch', { name: /local and global/i })
+    const scope = (page: Page) => scopeControl(page)
     await Promise.all([scope(a.page).press('Space'), scope(b.page).press('Space')])
     for (const [sender, receiver] of [
       [a, b],
@@ -1467,7 +1489,7 @@ test('exact release ZIPs keep legacy and v2 live rooms isolated', async () => {
       [oldProfile.page, newProfile.page].map(async (page) => {
         await openWidget(page, site + '-global')
         await page.getByRole('button', { name: /Join Global Lobby/i }).click()
-        await expect(page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'true')
+        await expectGlobalScope(page, true)
         await expect(page.locator('ghost-chat textarea')).toBeVisible()
         if (page === newProfile?.page) {
           await expect(page.getByRole('textbox', { name: /Message to Global/ })).toBeVisible()
@@ -1849,13 +1871,16 @@ test('tab scaling resource measurements with the widget closed and open', async 
           await windowSession.detach()
         } else page = pages.length ? await user.context.newPage() : user.page
         await page.goto(`https://tabs-${pages.length % 3}.ghostchat-test.example/`)
-        await expect(page.locator('ghost-chat button:has(video)')).toBeVisible()
+        await expect(
+          page.locator('ghost-chat button[data-ghostchat-launcher], ghost-chat button:has(video)')
+        ).toBeVisible()
         pages.push(page)
       }
       await expect.poll(() => signaling.io.of('/').sockets.size).toBe(count)
       const closed = await sample()
       const originTabs = pages.slice(0, 3)
-      for (const page of originTabs) await page.locator('ghost-chat button:has(video)').click()
+      for (const page of originTabs)
+        await page.locator('ghost-chat button[data-ghostchat-launcher], ghost-chat button:has(video)').click()
       await Promise.all(pages.map((page) => expect(page.locator('ghost-chat textarea')).toBeVisible()))
       await expect(user.page.getByRole('button', { name: '1 person here', exact: true })).toBeVisible()
       if (count === 5) {
@@ -1875,7 +1900,8 @@ test('tab scaling resource measurements with the widget closed and open', async 
       }
       const open = await sample()
       console.log(JSON.stringify({ tabs: count, signalingSockets: signaling.io.of('/').sockets.size, closed, open }))
-      for (const page of originTabs) await page.locator('ghost-chat button:has(video)').click()
+      for (const page of originTabs)
+        await page.locator('ghost-chat button[data-ghostchat-launcher], ghost-chat button:has(video)').click()
       await Promise.all(pages.map((page) => expect(page.locator('ghost-chat textarea')).toHaveCount(0)))
     }
     await Promise.all(pages.slice(1).map((page) => page.close()))
@@ -1995,7 +2021,7 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await b.page.keyboard.press('Escape')
       await b.page.locator('ghost-chat textarea').click()
       for (const scope of ['Local', 'Global']) {
-        if (scope === 'Global') await a.page.getByRole('switch', { name: /local and global/i }).click()
+        if (scope === 'Global') await scopeControl(a.page).click()
         await a.page.getByRole('button', { name: /^\d+ (?:person|people) here$/ }).click()
         await expect(a.page.getByText('Simulated bots', { exact: true })).toBeVisible()
         await expect(a.page.getByText('Simulated AI', { exact: true })).toBeVisible()
@@ -2007,7 +2033,7 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await expect(a.page.getByText('Global Trending Projects', { exact: true })).toBeVisible()
       await a.page.getByRole('button', { name: 'New & Rising', exact: true }).click()
       await expect(a.page.getByText('New & Rising Projects', { exact: true })).toBeVisible()
-      await a.page.getByRole('switch', { name: /local and global/i }).click()
+      await scopeControl(a.page).click()
       await expect(a.page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
     })
     await test.step('typing, formatted text, reply, mention and reaction', async () => {
@@ -2148,11 +2174,11 @@ test('exact widget interactions preserve chat and discovery features', async () 
       const room = await opened
       expect(new URL(room.url()).hostname).toBe(host)
       await room.close()
-      await a.page.getByRole('tab', { name: 'Chat', exact: true }).click()
+      await a.page.getByRole('tab', { name: /^(?:Chat|Website)$/ }).click()
       await expect(a.page.locator('[data-message-id]')).toHaveCount(0)
       const starter = a.page.getByRole('button', { name: 'Use a conversation starter' })
       const draft = a.page.locator('ghost-chat textarea')
-      const scope = a.page.getByRole('switch', { name: /local and global/i })
+      const scope = scopeControl(a.page)
       await starter.click()
       await expect(draft).toBeFocused()
       await expect(draft).not.toHaveValue('')
@@ -2167,7 +2193,7 @@ test('exact widget interactions preserve chat and discovery features', async () 
       const localDraft = await draft.inputValue()
       await a.page.getByRole('button', { name: 'Discover rooms', exact: true }).click()
       await expect(a.page.getByRole('tab', { name: 'Discover' })).toHaveAttribute('aria-selected', 'true')
-      await a.page.getByRole('tab', { name: 'Chat', exact: true }).click()
+      await a.page.getByRole('tab', { name: /^(?:Chat|Website)$/ }).click()
       await expect(draft).toHaveValue(localDraft)
       await scope.click()
       await expect(draft).toHaveValue('')
@@ -2179,7 +2205,7 @@ test('exact widget interactions preserve chat and discovery features', async () 
       await expect(row(a.page, 'My edited conversation starter')).toHaveCount(1)
       await openWidget(a.page, 'parity-lobby')
       await a.page.getByRole('button', { name: /Join Global Lobby/i }).click()
-      await expect(a.page.getByRole('switch', { name: /local and global/i })).toHaveAttribute('aria-checked', 'true')
+      await expectGlobalScope(a.page, true)
     })
   } finally {
     await Promise.all([a.close(), b.close()])
@@ -2388,7 +2414,7 @@ test('widget mount cycles retain only current document and shadow listeners', as
       )
       return listeners
     }
-    const toggle = profile.page.locator('ghost-chat button:has(video)')
+    const toggle = profile.page.locator('ghost-chat button[data-ghostchat-launcher], ghost-chat button:has(video)')
     const composer = profile.page.locator('ghost-chat textarea')
     await expect(composer).toBeVisible()
     const initial = await sample('widget open before cycles')
@@ -2450,9 +2476,9 @@ test('100 scope switches and repeated reconnects release obsolete room resources
     for (let cycle = 1; cycle <= 100; cycle++) {
       await Promise.all(
         profiles.map(async ({ page }) => {
-          const toggle = page.getByRole('switch', { name: /local and global/i })
+          const toggle = scopeControl(page)
           await toggle.click()
-          await expect(toggle).toHaveAttribute('aria-checked', String(cycle % 2 === 1))
+          await expectGlobalScope(page, cycle % 2 === 1)
         })
       )
       if (cycle % 10 === 0) {
@@ -2857,7 +2883,7 @@ test('measure populated history in the installed extension', async () => {
             const last = page.locator(`[data-message-id="fixture-${scenario.scope}-${scenario.count - 1}"]`)
             const composer = page.getByRole('textbox', { name: /Message to/ })
             const list = page.getByRole('region', { name: 'Chat history' })
-            const toggle = page.getByRole('switch', { name: /local and global/i })
+            const toggle = scopeControl(page)
             const firstStart = performance.now()
             await openWidget(page, hostname)
             const composerMs = performance.now() - firstStart
@@ -2889,7 +2915,7 @@ test('measure populated history in the installed extension', async () => {
             await composer.fill('')
             const beforeSwitch = performance.now()
             await toggle.click()
-            await expect(toggle).toHaveAttribute('aria-checked', String(scenario.scope === 'local'))
+            await expectGlobalScope(page, scenario.scope === 'local')
             await toggle.click()
             await expect(last).toBeVisible({ timeout: 45_000 })
             const scopeRoundtripMs = performance.now() - beforeSwitch
@@ -2954,18 +2980,27 @@ test('measure populated history in the installed extension', async () => {
 test('capture matching final-polish browser views', async () => {
   const phase = process.env.GHOSTCHAT_POLISH_VISUAL
   test.skip(phase !== 'before' && phase !== 'after', 'Explicit visual evidence task')
-  test.setTimeout(150_000)
+  test.setTimeout(240_000)
   const folder = resolve('.output/final-polish/visuals', phase!)
   await mkdir(folder, { recursive: true })
   const signaling = await startSignaling(port)
   try {
-    for (const [width, theme] of [
-      [320, 'light'],
-      [390, 'light'],
-      [480, 'dark'],
-      [1280, 'dark']
-    ] as const) {
-      const mira = await openProfile('Mira', { reduceMotion: true })
+    const experience = process.env.GHOSTCHAT_EXPERIENCE_VISUAL === '1'
+    const viewports = [320, 360, 390, 480, 768, 1280]
+    const cases = experience
+      ? viewports.flatMap((width) => (['light', 'dark'] as const).map((theme) => [width, theme] as const))
+      : ([
+          [320, 'light'],
+          [390, 'light'],
+          [480, 'dark'],
+          [1280, 'dark']
+        ] as const)
+    for (const [width, theme] of cases) {
+      const recording = experience && phase === 'after' && width === 480 && theme === 'dark'
+      const mira = await openProfile('Mira', {
+        reduceMotion: !recording,
+        recordVideo: recording ? resolve(folder, 'recordings') : undefined
+      })
       try {
         const noa = await openProfile('Noa', { reduceMotion: true })
         try {
@@ -2975,12 +3010,18 @@ test('capture matching final-polish browser views', async () => {
             await api.storage.sync.set({ GHOST_CHAT_USER_INFO: { ...GHOST_CHAT_USER_INFO!, themeMode } })
           }, theme)
           await mira.page.setViewportSize({ width, height: 800 })
-          const shot = (name: string) =>
-            mira.page.screenshot({ path: join(folder, `${width}-${name}.png`), animations: 'disabled' })
+          const key = experience ? `${width}-${theme}` : String(width)
+          const shot = (name: string, page = mira.page) =>
+            page.screenshot({ path: join(folder, `${key}-${name}.png`), animations: 'disabled' })
           for (const profile of [mira, noa]) {
             await profile.context.route('https://*.ghostchat-test.example/**', (route) =>
               route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Studio notes</title>' })
             )
+          }
+          if (experience) {
+            await mira.page.goto('https://studio-notes.ghostchat-test.example/')
+            await expect(mira.page.getByRole('button', { name: 'Open GhostChat' })).toBeVisible()
+            await shot('launcher')
           }
           await openWidget(mira.page, 'studio-notes')
           await expect(mira.page.getByText('Waiting for peers', { exact: true })).toBeVisible()
@@ -3011,7 +3052,7 @@ test('capture matching final-polish browser views', async () => {
           await mira.page.keyboard.press('Escape')
           await composer.fill('')
           for (const profile of [mira, noa]) {
-            await profile.page.getByRole('switch', { name: /local and global/i }).click()
+            await scopeControl(profile.page).click()
           }
           await expect(mira.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })
           await sendText(noa.page, 'The next review starts tomorrow.')
@@ -3032,6 +3073,29 @@ test('capture matching final-polish browser views', async () => {
           await openWidget(mira.page, 'delivery-studio')
           await expect(mira.page.getByText('Delivery unconfirmed', { exact: true })).toBeVisible()
           await shot('delivery')
+          if (experience) {
+            const panel = mira.page.getByRole('region', { name: 'GhostChat panel' })
+            const fits = await panel.evaluate((el) => {
+              const box = el.getBoundingClientRect()
+              return box.x >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+            })
+            expect(fits).toBe(true)
+            await mira.context.setOffline(true)
+            await expect(mira.page.getByText('Offline', { exact: true })).toBeVisible()
+            await shot('offline')
+            await mira.context.setOffline(false)
+            await mira.options.setViewportSize({ width, height: 800 })
+            await mira.options.reload()
+            await expect(mira.options.getByRole('heading', { name: 'GhostChat settings' })).toBeVisible()
+            await shot('settings', mira.options)
+            await mira.options.getByRole('link', { name: 'Nearby', exact: true }).click()
+            await shot('nearby-selection', mira.options)
+          }
+          const video = mira.page.video()
+          if (video) {
+            await mira.page.close()
+            await video.saveAs(join(folder, 'experience-walkthrough.webm'))
+          }
         } finally {
           await noa.close()
         }
@@ -3152,7 +3216,7 @@ test('long history follows new messages without losing the older reading positio
       await reader.page.getByRole('button', { name: 'Close GhostChat' }).click()
       await expect(reading).toHaveCount(0)
       await reader.page.getByRole('button', { name: 'Open GhostChat' }).click()
-      const scope = reader.page.getByRole('switch', { name: /local and global/i })
+      const scope = scopeControl(reader.page)
       await scope.click()
       await scope.click()
       await expect(reader.page.getByText('New arrival while reading above', { exact: true })).toBeInViewport()
@@ -3599,7 +3663,7 @@ test('exact unified Website and Global across live WebRTC and relays', async () 
     await c.page.reload()
     await expect(c.page.getByRole('button', { name: 'Room options' })).toBeVisible({ timeout: 15_000 })
     await expect(row(c.page, initial)).toHaveCount(1)
-    for (const { page } of profiles) await page.getByRole('switch', { name: /local and global/i }).click()
+    for (const { page } of profiles) await scopeControl(page).click()
     await Promise.all(profiles.map((profile) => changeRoomFallback(profile, true)))
     // Global is shared with other live clients. Verify our exact recipients below.
     await expect.poll(() => onlineCount(c.page), { timeout: 35_000 }).toBeGreaterThanOrEqual(3)
@@ -3750,12 +3814,14 @@ test('Nearby manual selection requires consent and stays separate from Website c
     await settings.getByRole('checkbox', { name: 'I understand that joining shares', exact: false }).uncheck()
     await expect(join).toBeDisabled()
     await openWidget(user.page, 'room-a')
-    const nearbyOpened = user.context.waitForEvent('page')
+    const tabCount = user.context.pages().length
     await user.page.getByRole('button', { name: 'Nearby', exact: true }).click()
-    const nearby = await nearbyOpened
+    const nearby = settings
+    expect(user.context.pages()).toHaveLength(tabCount)
+    await expect.poll(() => nearby.evaluate(() => document.visibilityState)).toBe('visible')
     await expect(nearby.getByRole('heading', { name: 'Nearby' })).toBeVisible()
     await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
-    await expect(user.page.getByRole('switch', { name: /local and global/i })).toBeVisible()
+    await expect(scopeControl(user.page).locator).toBeVisible()
   } finally {
     await user.close()
   }
@@ -3799,5 +3865,46 @@ test('exact Nearby candidate exchanges public messages on real relays', async ()
     await expect(pageB.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
   } finally {
     await Promise.allSettled([first.close(), second.close()])
+  }
+})
+
+test('launcher and panel geometry survive pointer, keyboard and viewport changes', async () => {
+  const profile = await openProfile('geometry-reader', { reduceMotion: true })
+  try {
+    await profile.page.setViewportSize({ width: 1000, height: 760 })
+    await openWidget(profile.page, 'widget-geometry')
+    const launcher = profile.page.getByRole('button', { name: 'Close GhostChat' })
+    const panel = profile.page.getByRole('region', { name: 'GhostChat panel' })
+    const resize = profile.page.getByRole('button', { name: 'Resize GhostChat' })
+    const firstPanel = (await panel.boundingBox())!
+    await resize.focus()
+    await resize.press('ArrowLeft')
+    await expect
+      .poll(async () => Math.round((await panel.boundingBox())!.width))
+      .toBe(Math.round(firstPanel.width) + 16)
+    const savedWidth = (await panel.boundingBox())!.width
+    const firstLauncher = (await launcher.boundingBox())!
+    await profile.page.mouse.move(firstLauncher.x + 22, firstLauncher.y + 22)
+    await profile.page.mouse.down()
+    await profile.page.mouse.move(firstLauncher.x - 116, firstLauncher.y - 47, { steps: 8 })
+    await profile.page.mouse.up()
+    await expect(launcher).toHaveAttribute('aria-expanded', 'true')
+    await expect.poll(async () => (await launcher.boundingBox())!.x).toBeLessThan(firstLauncher.x - 100)
+    const savedX = (await launcher.boundingBox())!.x
+    await profile.page.setViewportSize({ width: 320, height: 590 })
+    await expect
+      .poll(async () => {
+        const box = (await panel.boundingBox())!
+        return box.x >= 0 && box.x + box.width <= 320 && box.y + box.height <= 590
+      })
+      .toBe(true)
+    await profile.page.setViewportSize({ width: 1000, height: 760 })
+    await expect.poll(async () => (await launcher.boundingBox())!.x).toBeCloseTo(savedX, 0)
+    await profile.page.reload()
+    await expect(panel).toBeVisible()
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBeCloseTo(savedWidth, 0)
+    await expect.poll(async () => (await launcher.boundingBox())!.x).toBeCloseTo(savedX, 0)
+  } finally {
+    await profile.close()
   }
 })

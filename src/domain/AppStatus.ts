@@ -11,13 +11,15 @@ export interface AppStatus {
   open: boolean
   unread: number
   unreadRoomId?: string
+  panelWidth?: number
   position: { x: number; y: number }
 }
 
 export const defaultStatusState = {
   open: false,
   unread: 0,
-  position: { x: window.innerWidth - 50, y: window.innerHeight - 22 }
+  panelWidth: 400,
+  position: { x: window.innerWidth - 42, y: window.innerHeight - 16 }
 }
 
 const AppStatusDomain = Remesh.domain({
@@ -114,6 +116,24 @@ const AppStatusDomain = Remesh.domain({
       }
     })
 
+    const PanelWidthQuery = domain.query({
+      name: 'AppStatus.PanelWidthQuery',
+      impl: ({ get }) => {
+        const width = get(StatusState()).panelWidth
+        return typeof width === 'number' && Number.isFinite(width) ? width : 400
+      }
+    })
+
+    const UpdatePanelWidthCommand = domain.command({
+      name: 'AppStatus.UpdatePanelWidthCommand',
+      impl: ({ get }, panelWidth: number) => UpdateStatusCommand({ ...get(StatusState()), panelWidth })
+    })
+
+    const PreviewPositionCommand = domain.command({
+      name: 'AppStatus.PreviewPositionCommand',
+      impl: ({ get }, position: AppStatus['position']) => StatusState().new({ ...get(StatusState()), position })
+    })
+
     const UpdateStatusCommand = domain.command({
       name: 'AppStatus.UpdateStatusCommand',
       impl: (_, value: AppStatus) => {
@@ -163,12 +183,15 @@ const AppStatusDomain = Remesh.domain({
         UnreadQuery,
         HasUnreadQuery,
         PositionQuery,
+        PanelWidthQuery,
         StatusLoadIsFinishedQuery
       },
       command: {
         UpdateOpenCommand,
         UpdateUnreadCommand,
-        UpdatePositionCommand
+        UpdatePositionCommand,
+        UpdatePanelWidthCommand,
+        PreviewPositionCommand
       },
       event: {
         SyncToStorageEvent

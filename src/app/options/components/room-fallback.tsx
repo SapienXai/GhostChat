@@ -61,10 +61,7 @@ export default function RoomFallback() {
   }
 
   return (
-    <section
-      aria-labelledby={label}
-      className="mb-6 space-y-2 rounded-xl border border-slate-200 p-4 dark:border-slate-800"
-    >
+    <section aria-labelledby={label} className="gc-surface mb-4 space-y-2 rounded-xl border p-4">
       <h2 id={label} className="text-sm font-semibold">
         Connection fallback for {room.type === 'domain' ? room.hostname : 'Global'}
       </h2>

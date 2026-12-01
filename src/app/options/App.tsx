@@ -1,4 +1,13 @@
-import { GhostIcon } from 'lucide-react'
+import {
+  BellIcon,
+  GhostIcon,
+  InfoIcon,
+  MapPinIcon,
+  MonitorIcon,
+  Settings2Icon,
+  ShieldIcon,
+  UserRoundIcon
+} from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { Toaster } from 'sonner'
 import { useRemeshDomain, useRemeshQuery } from 'remesh-react'
@@ -11,6 +20,15 @@ import VersionLink from './components/version-link'
 
 const PrivateNetwork = lazy(() => import('./components/private-network'))
 
+const sections = [
+  ['profile', 'Profile', UserRoundIcon],
+  ['appearance', 'Appearance', MonitorIcon],
+  ['notifications', 'Chat & notifications', BellIcon],
+  ['privacy', 'Privacy', ShieldIcon],
+  ['advanced', 'Advanced', Settings2Icon],
+  ['about', 'About', InfoIcon]
+] as const
+
 export default function App() {
   const userInfoDomain = useRemeshDomain(UserInfoDomain())
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
@@ -19,56 +37,77 @@ export default function App() {
 
   return (
     <div className={theme}>
-      <div className="min-h-dvh bg-slate-50 font-sans text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-        <main className="mx-auto w-full max-w-2xl px-4 pb-10 pt-8 sm:px-8 sm:pt-12">
-          <header className="mb-6 flex items-center gap-3">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+      <div className="gc-page min-h-dvh font-sans">
+        <main className="mx-auto w-full max-w-5xl px-3.5 pb-12 pt-6 sm:px-8 sm:pt-12">
+          <header className="mb-6 flex items-center gap-3 sm:mb-8">
+            <span className="gc-icon-tile grid size-11 shrink-0 place-items-center rounded-[14px]">
               <GhostIcon className="size-5" aria-hidden="true" />
             </span>
-            <h1 className="flex-1 text-2xl font-semibold tracking-tight">GhostChat settings</h1>
+            <h1 className="min-w-0 flex-1 text-xl font-semibold tracking-tight sm:text-2xl">GhostChat settings</h1>
             <a
               href="nearby.html"
-              className="text-sm font-medium text-sky-800 underline-offset-4 hover:underline dark:text-sky-300"
+              className="gc-rail-button inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold"
             >
-              Nearby
+              <MapPinIcon className="size-4" aria-hidden="true" /> Nearby
             </a>
           </header>
-          <RoomFallback />
-          <ProfileForm />
-          <details
-            className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800"
-            onToggle={(event) => setPrivateNetworkOpen(event.currentTarget.open)}
-          >
-            <summary className="cursor-pointer text-sm font-semibold">Experimental private network</summary>
-            {privateNetworkOpen && (
-              <Suspense
-                fallback={
-                  <p className="mt-3 text-sm" role="status">
-                    Loading private network settings
-                  </p>
-                }
+          <div className="grid gap-5 sm:grid-cols-[11rem_minmax(0,1fr)]">
+            <nav aria-label="Settings sections" className="gc-surface h-fit rounded-xl border p-1.5 sm:sticky sm:top-5">
+              <ul className="grid grid-cols-2 gap-0.5 sm:grid-cols-1">
+                {sections.map(([id, name, Icon]) => (
+                  <li key={id}>
+                    <a
+                      href={`#settings-${id}`}
+                      className="gc-rail-button flex min-h-9 items-center gap-2 rounded-lg px-2 text-xs font-semibold"
+                    >
+                      <Icon className="size-4 shrink-0" aria-hidden="true" />
+                      {name}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+            <div className="min-w-0">
+              <RoomFallback />
+              <ProfileForm />
+              <details
+                id="settings-advanced"
+                className="gc-surface mt-4 rounded-xl border p-4"
+                onToggle={(event) => setPrivateNetworkOpen(event.currentTarget.open)}
               >
-                <PrivateNetwork />
-              </Suspense>
-            )}
-          </details>
-          <section
-            aria-labelledby="about-ghostchat"
-            className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800"
-          >
-            <h2 id="about-ghostchat" className="text-sm font-semibold">
-              About
-            </h2>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <VersionLink />
-              <Link
-                href="https://github.com/SapienXai/GhostChat"
-                className="text-xs font-medium text-sky-800 dark:text-sky-300"
+                <summary className="cursor-pointer text-sm font-semibold">Experimental private network</summary>
+                {privateNetworkOpen && (
+                  <Suspense
+                    fallback={
+                      <p className="mt-3 text-sm" role="status">
+                        Loading private network settings
+                      </p>
+                    }
+                  >
+                    <PrivateNetwork />
+                  </Suspense>
+                )}
+              </details>
+              <section
+                id="settings-about"
+                aria-labelledby="about-ghostchat"
+                className="gc-surface mt-4 rounded-xl border p-4"
               >
-                GitHub
-              </Link>
+                <h2 id="about-ghostchat" className="text-sm font-semibold">
+                  About
+                </h2>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <VersionLink />
+                  <Link
+                    href="https://github.com/SapienXai/GhostChat"
+                    className="text-xs font-medium text-sky-800 dark:text-sky-300"
+                  >
+                    GitHub
+                  </Link>
+                </div>
+              </section>
             </div>
-          </section>
+          </div>
         </main>
         <Toaster richColors theme={theme} position="top-center" />
       </div>

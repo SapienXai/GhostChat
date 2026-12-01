@@ -9,6 +9,7 @@ interface GhostTownProps {
   onUseStarter: () => void
   onDiscover: () => void
   onJoinGlobal: () => void
+  onNearby: () => void
 }
 
 export default function GhostTown({
@@ -17,7 +18,8 @@ export default function GhostTown({
   onWrite,
   onUseStarter,
   onDiscover,
-  onJoinGlobal
+  onJoinGlobal,
+  onNearby
 }: GhostTownProps) {
   const waiting = connection === 'joined'
   const connected = connection === 'peer-ready'
@@ -38,16 +40,13 @@ export default function GhostTown({
         : 'You can start a draft while GhostChat connects.'
 
   return (
-    <section className="mx-auto flex max-w-[28rem] flex-col items-start gap-2 px-3 py-4">
-      <GhostIcon className="mb-1 size-6 text-sky-800 dark:text-sky-300" aria-hidden="true" />
+    <section className="mx-auto flex max-w-[26rem] flex-col items-start gap-2 px-4 pt-8 pb-4">
+      <div className="gc-icon-tile mb-2 grid size-10 place-items-center rounded-xl">
+        <GhostIcon className="size-5" aria-hidden="true" />
+      </div>
       <h2 className="text-base font-semibold tracking-tight">{title}</h2>
       <p className="max-w-[34ch] text-xs leading-relaxed text-slate-600 dark:text-slate-300">{description}</p>
-      <Button
-        type="button"
-        size="sm"
-        className="mt-1 h-8 bg-sky-800 text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
-        onClick={waiting ? onDiscover : onWrite}
-      >
+      <Button type="button" size="sm" className="gc-primary mt-1 h-8" onClick={waiting ? onDiscover : onWrite}>
         {waiting ? 'Discover rooms' : connected ? 'Write a message' : 'Write a draft'}
       </Button>
       <div className="flex flex-wrap items-center gap-x-1">
@@ -66,6 +65,17 @@ export default function GhostTown({
             Discover rooms
           </Button>
         )}
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="h-7 px-1.5"
+          onClick={(event) => {
+            if (event.nativeEvent.isTrusted) onNearby()
+          }}
+        >
+          Open Nearby
+        </Button>
         {!isGlobal && (
           <Button
             type="button"

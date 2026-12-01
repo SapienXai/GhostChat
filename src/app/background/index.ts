@@ -49,7 +49,10 @@ export default defineBackground({
         !parseWebUrl(sender.url)
       )
         return
-      await browser.tabs.create({ url: browser.runtime.getURL('/nearby.html') })
+      const url = browser.runtime.getURL('/nearby.html')
+      const nearby = (await browser.tabs.query({ currentWindow: true })).find((tab) => tab.url === url)
+      if (nearby?.id !== undefined) await browser.tabs.update(nearby.id, { active: true })
+      else await browser.tabs.create({ url })
     })
 
     messenger.onMessage(EVENT.ROOM_FALLBACK_OPTIONS, async ({ data, sender }) => {

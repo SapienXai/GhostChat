@@ -113,10 +113,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
               <span className="truncate text-xs leading-4 font-semibold text-slate-700 dark:text-slate-100">
                 {author}
               </span>
-              <FormatDate
-                className="shrink-0 text-[11px] text-slate-500 dark:text-slate-300"
-                date={props.data.sendTime}
-              />
+              <FormatDate className="gc-muted shrink-0 text-[11px]" date={props.data.sendTime} />
             </div>
           )}
           {showSourceInfo && (
@@ -136,10 +133,8 @@ const MessageItem: FC<MessageItemProps> = (props) => {
           <div className={cn('flex min-w-0 max-w-full items-start gap-1', props.isOwnMessage && 'flex-row-reverse')}>
             <div
               className={cn(
-                'box-border min-w-0 overflow-hidden rounded-xl border px-2.5 py-1.5',
-                props.isOwnMessage
-                  ? 'rounded-br-sm border-sky-200 bg-sky-50 text-slate-900 dark:border-sky-900 dark:bg-sky-950 dark:text-slate-50'
-                  : 'rounded-bl-sm border-slate-200 bg-white text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50',
+                'box-border min-w-0 overflow-hidden rounded-xl border px-2.5 py-1.5 leading-relaxed',
+                props.isOwnMessage ? 'gc-message gc-message-own rounded-br-sm' : 'gc-message rounded-bl-sm',
                 props.grouped && (props.isOwnMessage ? 'rounded-tr-sm' : 'rounded-tl-sm')
               )}
             >
@@ -149,7 +144,7 @@ const MessageItem: FC<MessageItemProps> = (props) => {
                   onClick={() => props.data.reply?.id && props.onReplyNavigate?.(props.data.reply.id)}
                   aria-disabled={!props.onReplyNavigate}
                   className={cn(
-                    'mt-1 w-full rounded-md border-l-2 px-2 py-1 text-left text-xs',
+                    'mt-1 w-full rounded-md border-l px-2 py-1 text-left text-xs',
                     props.isOwnMessage
                       ? 'border-slate-400/80 bg-slate-200/70 dark:border-slate-300/50 dark:bg-slate-600/40'
                       : 'border-slate-300/90 bg-white/75 dark:border-slate-500/50 dark:bg-slate-700/40',

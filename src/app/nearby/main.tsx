@@ -9,16 +9,23 @@ import { Button } from '@/components/ui/button'
 import { MessageType } from '@/domain/protocol/messageType'
 import { MAX_TEXT } from '@/domain/nearby/adapter'
 import { blockedKey, NEARBY_PORT, type NearbyMessage, type NearbyOutput } from '@/domain/nearby/channel'
-import { cities, regionAt, scales } from '@/domain/nearby/region'
+import { regionAt, scales } from '@/domain/nearby/region'
 import { USER_INFO_STORAGE_KEY } from '@/constants/config'
 import type { UserInfo } from '@/domain/UserInfo'
 import useExtensionTheme from '@/hooks/useExtensionTheme'
 import { cn } from '@/utils'
+import {
+  initialPlaces,
+  nearbyField,
+  placeLabel,
+  readPlaces,
+  RegionPicker,
+  savePlaces,
+  type Place
+} from './region-picker'
 import '@/assets/styles/tailwind.css'
 
 type Selection = { region: string; label: string; manual: boolean }
-const selectStyle =
-  'h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900'
 const initialStatus = { connected: 0, observed: 0, offline: false, unavailable: false }
 
 function blockList(value: unknown): string[] {
@@ -30,7 +37,9 @@ function blockList(value: unknown): string[] {
 function Nearby() {
   const [mode, setMode] = useState<UserInfo['themeMode']>('system')
   const theme = useExtensionTheme(mode)
-  const [city, setCity] = useState('')
+  const [place, setPlace] = useState<Place>()
+  const [preferences, setPreferences] = useState(initialPlaces)
+  const [nickname, setNickname] = useState('')
   const [location, setLocation] = useState<string>()
   const [locating, setLocating] = useState(false)
   const [scale, setScale] = useState<number>(4)
@@ -49,13 +58,17 @@ function Nearby() {
   const roomHeading = useRef<HTMLHeadingElement>(null)
   const joinHeading = useRef<HTMLHeadingElement>(null)
 
-  const place = city ? cities[Number(city)] : undefined
-  const area = location ?? (place && regionAt(place[1], place[2]))
+  const area = location ?? (place && regionAt(place[2], place[3]))
   const scope = scales.find((item) => item.length === scale)?.label ?? ''
   const visible = messages.filter((item) => !muted.includes(item.author) && !blocked.includes(item.author))
 
   useEffect(() => {
     let live = true
+    void readPlaces()
+      .then((value) => {
+        if (live) setPreferences(value)
+      })
+      .catch(() => {})
     const updateMode = (value: unknown) => {
       const preference = (value as Partial<UserInfo> | undefined)?.themeMode
       if (preference === 'light' || preference === 'dark' || preference === 'system') setMode(preference)
@@ -163,7 +176,7 @@ function Nearby() {
         )
       )
       if (!region) throw new Error('Location unavailable')
-      setCity('')
+      setPlace(undefined)
       setLocation(region)
     } catch {
       setError('Location is unavailable. You can choose a region manually.')
@@ -188,7 +201,7 @@ function Nearby() {
     if (!portRef.current || !room || !status.connected || submitting || !draft.trim()) return
     setError('')
     setSubmitting(true)
-    portRef.current.postMessage({ type: 'publish', text: draft.trim(), manual: room.manual, name: '' })
+    portRef.current.postMessage({ type: 'publish', text: draft.trim(), manual: room.manual, name: nickname.trim() })
   }
 
   async function moderate(message: NearbyMessage, block: boolean) {
@@ -227,24 +240,47 @@ function Nearby() {
     event.preventDefault()
     if (!event.nativeEvent.isTrusted || !agreed || !area || locating) return
     setError('')
-    setRoom({ region: area.slice(0, scale), manual: !location, label: place?.[0] ?? 'Around your location' })
+    if (!location && place) {
+      const value = placeLabel(place)
+      const next = {
+        ...preferences,
+        recent: [value, ...preferences.recent.filter((item) => item !== value)].slice(0, 5)
+      }
+      setPreferences(next)
+      void savePlaces(next).catch(() => {})
+    }
+    setRoom({
+      region: area.slice(0, scale),
+      manual: !location,
+      label: place ? placeLabel(place) : 'Around your location'
+    })
+  }
+
+  const toggleFavorite = (item: Place) => {
+    const label = placeLabel(item)
+    const favorites = preferences.favorites.includes(label)
+      ? preferences.favorites.filter((value) => value !== label)
+      : [label, ...preferences.favorites].slice(0, 12)
+    const next = { ...preferences, favorites }
+    setPreferences(next)
+    void savePlaces(next).catch(() => setError('Could not save this favorite.'))
   }
 
   return (
     <div className={theme}>
-      <main className="min-h-dvh bg-slate-50 px-3 py-4 font-sans text-slate-900 sm:px-6 sm:py-8 dark:bg-slate-950 dark:text-slate-100">
-        <section className="mx-auto flex w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-            <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+      <main className="gc-page min-h-dvh px-2.5 py-4 font-sans sm:px-8 sm:py-10">
+        <section className="gc-surface mx-auto flex w-full max-w-[680px] flex-col rounded-2xl border">
+          <header className="gc-toolbar flex items-center gap-3 rounded-t-2xl border-b px-4 py-3 sm:px-5">
+            <span className="gc-icon-tile grid size-10 shrink-0 place-items-center rounded-xl">
               <MapPinIcon className="size-4" aria-hidden="true" />
             </span>
             <div className="min-w-0 flex-1">
               {room ? (
-                <h1 className="truncate text-base font-semibold" ref={roomHeading} tabIndex={-1}>
+                <h1 className="truncate text-lg font-semibold tracking-tight" ref={roomHeading} tabIndex={-1}>
                   {room.label}
                 </h1>
               ) : (
-                <h1 className="text-base font-semibold" ref={joinHeading} tabIndex={-1}>
+                <h1 className="text-lg font-semibold tracking-tight" ref={joinHeading} tabIndex={-1}>
                   Nearby
                 </h1>
               )}
@@ -252,15 +288,19 @@ function Nearby() {
                 GhostChat · {room ? scope : 'Public regional chat'}
               </p>
             </div>
-            {room && (
+            {room ? (
               <Button type="button" size="sm" variant="outline" onClick={leave}>
                 Leave
               </Button>
+            ) : (
+              <a href="options.html" className="gc-muted text-xs font-medium underline-offset-4 hover:underline">
+                Settings
+              </a>
             )}
           </header>
           {room ? (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-slate-200 px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+              <div className="gc-toolbar gc-muted flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2 text-xs">
                 <span role="status" className="flex items-center gap-1.5">
                   <span
                     className={cn('size-1.5 rounded-full bg-slate-400', status.connected > 0 && 'bg-emerald-500')}
@@ -281,7 +321,7 @@ function Nearby() {
               <div
                 role="log"
                 aria-label="Nearby messages"
-                className="min-h-44 flex-1 overflow-y-auto px-3 py-4 sm:min-h-72"
+                className="min-h-44 flex-1 overscroll-contain overflow-y-auto bg-[var(--gc-canvas)] px-3 py-4 sm:min-h-72"
                 style={{ maxHeight: '60dvh' }}
                 ref={logRef}
               >
@@ -321,14 +361,14 @@ function Nearby() {
                 ))}
               </div>
               <form
-                className="border-t border-slate-200 px-3 py-2 dark:border-slate-800"
+                className="gc-toolbar rounded-b-2xl border-t px-3 py-2"
                 onSubmit={(event) => {
                   event.preventDefault()
                   if (event.nativeEvent.isTrusted) publish()
                 }}
               >
                 <p id="nearby-public" className="mb-1 px-1 text-[11px] text-slate-600 dark:text-slate-300">
-                  Posts are public and may be kept by others.
+                  Public posts may be kept by others. This view clears when you leave.
                 </p>
                 <div className={composerFrame}>
                   <MessageInput
@@ -345,7 +385,8 @@ function Nearby() {
                         event.altKey ||
                         event.ctrlKey ||
                         event.metaKey ||
-                        event.nativeEvent.isComposing
+                        event.nativeEvent.isComposing ||
+                        event.nativeEvent.keyCode === 229
                       )
                         return
                       event.preventDefault()
@@ -366,34 +407,27 @@ function Nearby() {
             </>
           ) : (
             <form className="space-y-4 p-4 sm:p-5" onSubmit={join}>
-              <p className="text-sm text-slate-700 dark:text-slate-200">
-                Talk with GhostChat and compatible BitChat users in the same region.
+              <p className="gc-muted text-sm leading-relaxed">
+                Join a public regional conversation with GhostChat and compatible BitChat users.
               </p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-1 text-sm font-medium">
-                  Choose a city
-                  <select
-                    className={selectStyle}
-                    value={city}
-                    disabled={locating}
-                    onChange={(event) => {
-                      setCity(event.target.value)
-                      setLocation(undefined)
-                      setError('')
-                    }}
-                  >
-                    <option value="">{location ? 'Using approximate location' : 'Select a city'}</option>
-                    {cities.map(([name], index) => (
-                      <option key={name} value={index}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="grid gap-1 text-sm font-medium">
+              <RegionPicker
+                place={place}
+                preferences={preferences}
+                onFavorite={toggleFavorite}
+                onPlace={(value) => {
+                  setPlace(value)
+                  setLocation(undefined)
+                  setError('')
+                }}
+                onLocate={() => void locate()}
+                locating={locating}
+                usingLocation={!!location}
+              />
+              <div className="grid min-w-0 grid-cols-2 gap-2.5">
+                <label className="grid min-w-0 gap-1 text-xs font-semibold">
                   Area size
                   <select
-                    className={selectStyle}
+                    className={nearbyField}
                     value={scale}
                     onChange={(event) => setScale(Number(event.target.value))}
                   >
@@ -404,11 +438,21 @@ function Nearby() {
                     ))}
                   </select>
                 </label>
+                <label className="grid min-w-0 gap-1 text-xs font-semibold">
+                  Regional nickname <span className="sr-only">optional</span>
+                  <input
+                    className={nearbyField}
+                    value={nickname}
+                    onChange={(event) => setNickname(event.target.value)}
+                    maxLength={32}
+                    placeholder="Guest"
+                  />
+                </label>
               </div>
-              <Button type="button" size="sm" variant="outline" disabled={locating} onClick={() => void locate()}>
-                {locating ? 'Getting location…' : 'Use approximate location'}
-              </Button>
-              <label className="flex cursor-pointer items-start gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-950 dark:text-slate-200">
+              <p className="gc-muted text-xs leading-relaxed">
+                Areas are map grid cells. Choose the same place and area size to meet in BitChat.
+              </p>
+              <label className="gc-muted flex cursor-pointer items-start gap-2 rounded-xl bg-[var(--gc-canvas)] p-3 text-sm">
                 <input
                   type="checkbox"
                   checked={agreed}
@@ -416,11 +460,11 @@ function Nearby() {
                   onChange={(event) => setAgreed(event.target.checked)}
                 />
                 <span>
-                  I understand that joining shares the selected approximate area and my IP with public servers. Posts
-                  and activity are public and may be stored. A person can join any region.
+                  I understand that joining shares my selected area and IP with public servers. Posts and activity are
+                  public and may be stored. Anyone can join any area.
                 </span>
               </label>
-              <Button type="submit" disabled={!area || !agreed || locating}>
+              <Button type="submit" className="gc-primary h-10" disabled={!area || !agreed || locating}>
                 Join Nearby
               </Button>
             </form>

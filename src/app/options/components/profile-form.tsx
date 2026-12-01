@@ -23,7 +23,7 @@ const defaultUserInfo: UserInfo = {
   name: '',
   avatar: '',
   createTime: Date.now(),
-  themeMode: 'light',
+  themeMode: 'system',
   danmakuEnabled: true,
   shareDomainActivity: false,
   notificationEnabled: true,
@@ -72,7 +72,7 @@ const ProfileForm: FC = () => {
 
   const handleSubmit = (userInfo: UserInfo) => {
     send(userInfoDomain.command.UpdateUserInfoCommand(userInfo))
-    toast.success('Saved successfully!')
+    toast.success('Settings saved')
   }
 
   const handleWarning = (error: Error) => {
@@ -94,7 +94,7 @@ const ProfileForm: FC = () => {
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(handleSubmit)} autoComplete="off" className="grid gap-5">
-        <fieldset className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white px-4 pb-4 pt-2 dark:border-slate-800 dark:bg-slate-900">
+        <fieldset id="settings-profile" className="gc-surface min-w-0 space-y-4 rounded-xl border px-4 pb-4 pt-2">
           <legend className="px-1 text-sm font-semibold">Profile</legend>
           <FormField
             control={form.control}
@@ -136,7 +136,7 @@ const ProfileForm: FC = () => {
             )}
           />
         </fieldset>
-        <fieldset className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white px-4 pb-4 pt-2 dark:border-slate-800 dark:bg-slate-900">
+        <fieldset id="settings-appearance" className="gc-surface min-w-0 space-y-4 rounded-xl border px-4 pb-4 pt-2">
           <legend className="px-1 text-sm font-semibold">Appearance</legend>
           <FormField
             control={form.control}
@@ -176,7 +176,7 @@ const ProfileForm: FC = () => {
             )}
           />
         </fieldset>
-        <fieldset className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white px-4 pb-4 pt-2 dark:border-slate-800 dark:bg-slate-900">
+        <fieldset id="settings-notifications" className="gc-surface min-w-0 space-y-4 rounded-xl border px-4 pb-4 pt-2">
           <legend className="px-1 text-sm font-semibold">Chat & notifications</legend>
           <FormField
             control={form.control}
@@ -257,7 +257,10 @@ const ProfileForm: FC = () => {
                 </FormControl>
                 <FormDescription>
                   Enabling this option will display scrolling messages on the website.
-                  <Link className="ml-2 text-primary" href="https://en.wikipedia.org/wiki/Danmaku_subtitling">
+                  <Link
+                    className="ml-2 text-primary underline underline-offset-2"
+                    href="https://en.wikipedia.org/wiki/Danmaku_subtitling"
+                  >
                     Wikipedia
                   </Link>
                 </FormDescription>
@@ -266,7 +269,7 @@ const ProfileForm: FC = () => {
             )}
           />
         </fieldset>
-        <fieldset className="min-w-0 space-y-4 rounded-xl border border-slate-200 bg-white px-4 pb-4 pt-2 dark:border-slate-800 dark:bg-slate-900">
+        <fieldset id="settings-privacy" className="gc-surface min-w-0 space-y-4 rounded-xl border px-4 pb-4 pt-2">
           <legend className="px-1 text-sm font-semibold">Privacy</legend>
           <FormField
             control={form.control}
@@ -291,10 +294,7 @@ const ProfileForm: FC = () => {
             )}
           />
         </fieldset>
-        <Button
-          className="w-fit bg-sky-800 px-5 text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
-          type="submit"
-        >
+        <Button className="gc-primary w-fit px-5" type="submit">
           Save
         </Button>
       </form>

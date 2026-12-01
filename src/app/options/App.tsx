@@ -1,4 +1,5 @@
 import { GhostIcon } from 'lucide-react'
+import { lazy, Suspense, useState } from 'react'
 import { Toaster } from 'sonner'
 import { useRemeshDomain, useRemeshQuery } from 'remesh-react'
 import UserInfoDomain from '@/domain/UserInfo'
@@ -7,10 +8,13 @@ import Link from '@/components/link'
 import ProfileForm from './components/profile-form'
 import VersionLink from './components/version-link'
 
+const PrivateNetwork = lazy(() => import('./components/private-network'))
+
 export default function App() {
   const userInfoDomain = useRemeshDomain(UserInfoDomain())
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
   const theme = useExtensionTheme(userInfo?.themeMode)
+  const [privateNetworkOpen, setPrivateNetworkOpen] = useState(false)
 
   return (
     <div className={theme}>
@@ -23,6 +27,23 @@ export default function App() {
             <h1 className="text-2xl font-semibold tracking-tight">GhostChat settings</h1>
           </header>
           <ProfileForm />
+          <details
+            className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800"
+            onToggle={(event) => setPrivateNetworkOpen(event.currentTarget.open)}
+          >
+            <summary className="cursor-pointer text-sm font-semibold">Experimental private network</summary>
+            {privateNetworkOpen && (
+              <Suspense
+                fallback={
+                  <p className="mt-3 text-sm" role="status">
+                    Loading private network settings
+                  </p>
+                }
+              >
+                <PrivateNetwork />
+              </Suspense>
+            )}
+          </details>
           <section
             aria-labelledby="about-ghostchat"
             className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800"

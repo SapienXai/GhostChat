@@ -704,7 +704,7 @@ test('domain and subdomain exchange live messages without replaying earlier orig
   const legacy = process.env.GHOSTCHAT_DOMAIN_LEGACY === '1'
   const signaling = live ? undefined : await startSignaling(port)
   const a = await openProfile('domain-a')
-  const b = await openProfile('domain-b')
+  const b = await openProfile('domain-b', { package: process.env.GHOSTCHAT_DOMAIN_PEER_DIR })
   const domain = `ghostchat-check-${crypto.randomUUID().slice(0, 10)}.net`
   const root = domain
   const subdomain = `app.${domain}`
@@ -3243,5 +3243,225 @@ test('a starter creates no message packet or notification until the user sends',
   } finally {
     await Promise.all([sender.close(), receiver.close()])
     await signaling.close()
+  }
+})
+
+test('private network waits for consent and keeps its identity in extension IndexedDB', async () => {
+  const profile = await openProfile('private-off-by-default')
+  try {
+    const options = profile.options
+    const relayRequests: string[] = []
+    options.on('websocket', (socket) => relayRequests.push(socket.url()))
+    const disclosure = options.getByText('Experimental private network', { exact: true })
+    await expect(options.getByRole('button', { name: 'Show my public key' })).toBeHidden()
+    await disclosure.focus()
+    await options.keyboard.press('Enter')
+    await options.getByRole('button', { name: 'Show my public key' }).click()
+    const key = await options.getByLabel('Your public key').inputValue()
+    expect(key).toMatch(/^[0-9a-f]{64}$/)
+    await options.reload()
+    await expect(options.getByRole('button', { name: 'Show my public key' })).toBeHidden()
+    await disclosure.click()
+    await options.getByRole('button', { name: 'Show my public key' }).click()
+    await expect(options.getByLabel('Your public key')).toHaveValue(key)
+    expect(relayRequests).toEqual([])
+    const persistedKeys = await options.evaluate(async () => {
+      const api = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+      return [...Object.keys(await api.storage.local.get()), ...Object.keys(await api.storage.sync.get())]
+    })
+    expect(persistedKeys.some((key) => /private.?key|experimental-private/i.test(key))).toBe(false)
+  } finally {
+    await profile.close()
+  }
+})
+
+test('private network uses live WebRTC and independent public relays with authenticated receipts', async () => {
+  test.skip(process.env.GHOSTCHAT_DECENTRALIZED !== '1', 'Requires exact candidate and live public services')
+  test.setTimeout(105_000)
+  const a = await openProfile('decentralized-a', { verifyWorker: true })
+  try {
+    const b = await openProfile('decentralized-b', { verifyWorker: true })
+    try {
+      const pages = [a.options, b.options]
+      const keys: string[] = []
+      for (const page of pages) {
+        await page.getByText('Experimental private network', { exact: true }).click()
+        await page.getByRole('button', { name: 'Show my public key' }).click()
+        keys.push(await page.getByLabel('Your public key').inputValue())
+      }
+      const setPeer = async (page: Page, index: number, mode: string) => {
+        await page.getByLabel('Peer public key').fill(keys[1 - index]!)
+        await page.getByLabel('Transport').selectOption(mode)
+        await page.getByRole('button', { name: 'Start private session' }).click()
+      }
+      const stop = (page: Page) => page.getByRole('button', { name: 'Stop private session' }).click()
+      const send = async (page: Page, text: string) => {
+        await page.getByLabel('Private message', { exact: true }).fill(text)
+        await page.getByRole('button', { name: 'Send private message' }).click()
+      }
+      const entry = (page: Page, text: string) =>
+        page.getByRole('list', { name: 'Private messages' }).getByRole('listitem').filter({ hasText: text })
+      const exchange = async (from: Page, to: Page, path: 'Nostr' | 'WebRTC') => {
+        const text = 'synthetic ' + crypto.randomUUID()
+        const started = performance.now()
+        await send(from, text)
+        await expect(entry(to, text)).toContainText('Received via ' + path, { timeout: 15_000 })
+        await expect(entry(from, text)).toContainText('Delivered via ' + path, { timeout: 15_000 })
+        await expect(entry(to, text)).toHaveCount(1)
+        console.log('Private message recipient receipt', path, Math.round(performance.now() - started), 'ms')
+        return text
+      }
+      const direct = (page: Page) =>
+        expect(page.getByText('WebRTC · channel ready', { exact: true })).toBeVisible({ timeout: 25_000 })
+      const subscribed = (page: Page, host: string) =>
+        expect(page.getByText(host + ' · subscribed', { exact: true })).toBeVisible({ timeout: 15_000 })
+
+      // WebRTC-only data channel over the actual Artico endpoint.
+      await setPeer(a.options, 0, 'webrtc')
+      await setPeer(b.options, 1, 'webrtc')
+      await Promise.all(pages.map(direct))
+      await exchange(a.options, b.options, 'WebRTC')
+      await exchange(b.options, a.options, 'WebRTC')
+      await Promise.all(pages.map(stop))
+
+      // Nostr status stays unconfirmed when an actual relay accepts a ciphertext with no live recipient.
+      await setPeer(a.options, 0, 'nostr')
+      await Promise.all(['nos.lol', 'nostr.oxtr.dev'].map((host) => subscribed(a.options, host)))
+      const noRecipient = 'synthetic without recipient ' + crypto.randomUUID()
+      await send(a.options, noRecipient)
+      await expect(entry(a.options, noRecipient)).toContainText('Accepted by relay', { timeout: 12_000 })
+      await expect(entry(a.options, noRecipient)).toContainText('Delivery unconfirmed', { timeout: 25_000 })
+      await setPeer(b.options, 1, 'nostr')
+      await Promise.all(['nos.lol', 'nostr.oxtr.dev'].map((host) => subscribed(b.options, host)))
+      const bothRelays = await exchange(a.options, b.options, 'Nostr')
+      await exchange(b.options, a.options, 'Nostr')
+      await expect(entry(b.options, bothRelays)).toHaveCount(1)
+      await Promise.all(pages.map(stop))
+
+      // Hybrid still prefers the actual WebRTC channel when both peers have it.
+      await setPeer(a.options, 0, 'hybrid')
+      await setPeer(b.options, 1, 'hybrid')
+      await Promise.all(pages.map(direct))
+      await exchange(a.options, b.options, 'WebRTC')
+      // Preserve the live data channel but drop the receiver's direct private receipt.
+      await b.options.evaluate(() => {
+        const original = RTCDataChannel.prototype.send
+        RTCDataChannel.prototype.send = function (data: string | Blob | ArrayBuffer | ArrayBufferView) {
+          if (typeof data === 'string' && JSON.parse(data).message?.type === 'PrivateEnvelope') return
+          return Reflect.apply(original, this, [data])
+        }
+      })
+      const replay = 'synthetic direct receipt loss ' + crypto.randomUUID()
+      await send(a.options, replay)
+      await expect(entry(b.options, replay)).toContainText('Received via WebRTC')
+      await expect(entry(a.options, replay)).toContainText('Delivered via Nostr', { timeout: 15_000 })
+      await expect(entry(b.options, replay)).toHaveCount(1)
+      console.log('Dropped direct receipt recovered via real relays without rendering a duplicate')
+      await Promise.all(pages.map(stop))
+
+      // Locally induce Artico and one relay failure. All remaining relay traffic is public WSS.
+      const failedSockets = { artico: 0, relay: 0 }
+      await a.options.routeWebSocket(/0\.artico\.dev/, (socket) => {
+        failedSockets.artico++
+        void socket.close()
+      })
+      await a.options.routeWebSocket(/nos\.lol/, (socket) => {
+        failedSockets.relay++
+        void socket.close()
+      })
+      // WebSocket routing installs its hook at document startup.
+      await a.options.reload()
+      await a.options.getByText('Experimental private network', { exact: true }).click()
+      await a.options.getByRole('button', { name: 'Show my public key' }).click()
+      await expect(a.options.getByLabel('Your public key')).toHaveValue(keys[0]!)
+      await a.options.getByLabel('Transport').selectOption('hybrid')
+      await b.options.getByLabel('Transport').selectOption('nostr')
+      await a.options.getByRole('checkbox', { name: 'relay.ditto.pub' }).uncheck()
+      await b.options.getByRole('checkbox', { name: 'nos.lol' }).uncheck()
+      await setPeer(a.options, 0, 'hybrid')
+      await setPeer(b.options, 1, 'nostr')
+      await Promise.all(pages.map((page) => subscribed(page, 'nostr.oxtr.dev')))
+      await exchange(a.options, b.options, 'Nostr')
+      await exchange(b.options, a.options, 'Nostr')
+      expect(failedSockets.artico).toBeGreaterThan(0)
+      expect(failedSockets.relay).toBeGreaterThan(0)
+      console.log('Induced failures observed', failedSockets)
+      await a.options.getByText('Experimental private network', { exact: true }).click()
+      await expect(a.options.getByRole('button', { name: 'Stop private session' })).toBeHidden()
+    } finally {
+      await b.close()
+    }
+  } finally {
+    await a.close()
+  }
+})
+
+test('private relay soak and browser network recovery', async () => {
+  const minutes = Number(process.env.GHOSTCHAT_RELAY_SOAK_MINUTES ?? 0)
+  test.skip(!Number.isInteger(minutes) || minutes < 1 || minutes > 60, 'Set GHOSTCHAT_RELAY_SOAK_MINUTES (1–60)')
+  test.setTimeout(minutes * 60_000 + 70_000)
+  const a = await openProfile('soak-a')
+  try {
+    const b = await openProfile('soak-b')
+    try {
+      const profiles = [a, b]
+      const pages = profiles.map(({ options }) => options)
+      const keys = await Promise.all(
+        pages.map(async (page) => {
+          await page.getByText('Experimental private network', { exact: true }).click()
+          await page.getByRole('button', { name: 'Show my public key' }).click()
+          return page.getByLabel('Your public key').inputValue()
+        })
+      )
+      const ready = (page: Page) =>
+        expect(page.getByText('nostr.oxtr.dev · subscribed', { exact: true })).toBeVisible({ timeout: 15_000 })
+      await Promise.all(
+        pages.map(async (page, index) => {
+          await page.getByLabel('Peer public key').fill(keys[1 - index]!)
+          await page.getByLabel('Transport').selectOption('nostr')
+          await page.getByRole('checkbox', { name: 'relay.ditto.pub' }).uncheck()
+          await page.getByRole('button', { name: 'Start private session' }).click()
+          await ready(page)
+        })
+      )
+      const entry = (page: Page, text: string) =>
+        page.getByRole('list', { name: 'Private messages' }).getByRole('listitem').filter({ hasText: text })
+      const send = async (from: Page, text: string) => {
+        await from.getByLabel('Private message', { exact: true }).fill(text)
+        await from.getByRole('button', { name: 'Send private message' }).click()
+      }
+      const acknowledge = async (from: Page, to: Page, text: string) => {
+        await expect(entry(from, text)).toContainText('Delivered via Nostr', { timeout: 15_000 })
+        await expect(entry(to, text)).toHaveCount(1)
+      }
+
+      const before = await processSample(profiles)
+      for (let minute = 0; minute <= minutes; minute++) {
+        if (minute > 0) await new Promise((resume) => setTimeout(resume, 60_000))
+        const from = pages[minute % 2]!
+        const to = pages[1 - (minute % 2)]!
+        const text = 'synthetic soak ' + crypto.randomUUID()
+        const started = performance.now()
+        await send(from, text)
+        await acknowledge(from, to, text)
+        console.log('SOAK_RECEIPT', { minute, elapsedMs: Math.round(performance.now() - started) })
+      }
+      const after = await processSample(profiles)
+      console.log('SOAK_RESOURCES', JSON.stringify({ before, after }))
+
+      await a.context.setOffline(true)
+      await expect(a.options.getByText('nostr.oxtr.dev · offline', { exact: true })).toBeVisible()
+      const offlineText = 'synthetic offline queue ' + crypto.randomUUID()
+      await send(a.options, offlineText)
+      await expect(entry(a.options, offlineText)).toContainText('Waiting for recipient')
+      await a.context.setOffline(false)
+      await ready(a.options)
+      await acknowledge(a.options, b.options, offlineText)
+      console.log('Queued synthetic message recovered over live WSS after browser offline to online')
+    } finally {
+      await b.close()
+    }
+  } finally {
+    await a.close()
   }
 })

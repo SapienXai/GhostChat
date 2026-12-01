@@ -1,0 +1,69 @@
+# GhostChat 0.9.0 decentralized network candidate
+
+**Production decision: NO-GO.** The candidate has a working opt-in private transport. The two-machine incident remains open until owners validate the exact candidate on two physical machines.
+
+## Foundation and architecture
+
+The branch starts at 0.8.1 commit `0e8c41f6d84bbc07434b54c9eed6dbef655a2a28`. Normal website and Global chat continue to use the existing Artico signaling, ICE negotiation, profile handshake, automatic discovery, delivery receipts, duplicate suppression and origin-local history. The extension bundles the new crypto code separately and loads it only when the experimental settings are expanded. It opens network connections only after the user starts a paired session. The public metadata stays at 0.8.0.
+
+The private experiment has two independent transports under one session. Existing RoomTransport and Peer open an opaque room name derived from the pair's shared secret. The Nostr transport opens independent WSS subscriptions to a user-selected subset of three operators. Nostr-only never opens the experiment's Artico connection. WebRTC-only never subscribes to a relay. Hybrid subscribes so either peer can fall back, tries WebRTC first, then publishes the same encrypted envelope when a recipient receipt is still missing after roughly 2.5 seconds. An authenticated receipt carries the original event ID and completes delivery on either path. The session remembers displayed IDs during the acceptance window and acknowledges a retry without displaying another message. Relay `OK` updates a distinct status. The sender stops waiting after 20 seconds and shows delivery unconfirmed.
+
+The two endpoints exchange and verify public keys through a trusted channel. Their relay selections must overlap in at least one reachable relay that accepts the event and the subscription. A relay cannot be assumed to replicate to another operator. This candidate uses an explicit, shared short list. Future discovery can use verified NIP-17 kind-10050 DM relay announcements with a cache and a product-specific trust policy. NIP-65 advertising covers general read and write routing. NIP-29 defines relay-managed groups with moderator and host semantics. Neither public group membership nor deterministic hashes of website domains are suitable for covert private room discovery. [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md) · [NIP-17](https://github.com/nostr-protocol/nips/blob/master/17.md) · [NIP-29](https://github.com/nostr-protocol/nips/blob/master/29.md) · [NIP-65](https://github.com/nostr-protocol/nips/blob/master/65.md)
+
+Nostr could carry encrypted signaling for known pairs as a future experiment. It would need fresh negotiation IDs, expiring offers, ICE reordering and glare handling, retry/deduplication, sender verification and overlapping relays. A generic public room rendezvous would expose room membership and may expose ICE addresses. Moving signaling cannot make restrictive NATs pass ICE. Artico remains a single discovery dependency for the existing rooms. No hosted TURN or signaling dependency was added.
+
+## Live feasibility and cost
+
+On 2026-12-01, two ephemeral WebSocket clients per operator sent a signed, encrypted synthetic message and a recipient-signed reply. Operator independence here means distinct operator keys from their NIP-11 responses. It does not establish hosting or network independence.
+
+| Relay tested | Observation |
+| --- | --- |
+| nos.lol | Message and authenticated reply in 581 ms. Shared operator key with nostr.mom, which also passed. NIP-11 advertised 128 KiB frames and 200 subscriptions. |
+| nostr.oxtr.dev | Message and authenticated reply in 638 ms. NIP-11 advertised 128 KiB frames and 40 subscriptions. |
+| relay.ditto.pub | Message and authenticated reply in 1,316 ms. NIP-11 advertised no authentication or payment requirement, 4 MB frames and 20 subscriptions. |
+| relay.nostr.wirednet.jp | Message and authenticated reply in 2,581 ms. Distinct operator, additional feasibility observation. |
+| relay.snort.social | Message and reply in 600 ms. Advertised an in-memory relay and a short idle timeout. |
+| relay.primal.net | Subscription opened. Synthetic publication had no confirmation in the test window. |
+| relay.nostr.net | Receiver filter required AUTH. The candidate does not answer public relay AUTH challenges. |
+| nostr.bitcoiner.social | A write was declined under the operator's web-of-trust policy. |
+| relay.fountain.fm | Subscription closed with an unsupported-kind response. |
+| relay.damus.io and other probed relays | WebSocket, DNS or HTTP timeout during the probe. |
+
+Required infrastructure spend is **US$0** at candidate scale, with no mandatory account, paid TURN, self-hosting, VPS, database, backend or credential broker. Relays choose what they accept and how long they retain it. NIP-11 documents advertised limits and links where operators provide them. The smoke tests establish small-volume capability at the time of testing. Capacity, rate limits, host policy, retention, operator goodwill and availability can change. Treat public relay operation at product scale as unverified. The selected relays did not provide a retention guarantee in their NIP-11 responses. [NIP-11](https://github.com/nostr-protocol/nips/blob/master/11.md) · [nos.lol relay and terms](https://nos.lol/) · [0xtr relay](https://nostr.oxtr.dev/) · [Ditto relay operator source](https://gitworkshop.dev/soapbox.pub/ditto-relay)
+
+## Privacy and delivery
+
+- Each browser creates a separate secp256k1 identity only after the user requests a public key. The private key is stored in the extension origin's IndexedDB, never in sync storage or the content script. This protects it from normal website JavaScript. Local browser-profile or system compromise can expose it. The experiment has no account recovery, key export, plaintext archive or background delivery.
+- A NIP-59 gift wrap exposes a one-time public key and a recipient tag. The signed seal binds the sender to the encrypted private payload. The client verifies the outer signature and seal, recipient, sender, inner hash, protocol and time bounds before displaying a message or accepting a receipt. NIP-44 with long-lived keys does not provide forward secrecy against later key compromise. A relay can observe IP addresses, recipient and subscription keys, timing and ciphertext sizes. It may retain or correlate this data. [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md) · [NIP-59](https://github.com/nostr-protocol/nips/blob/master/59.md)
+- The experimental path has no access to visited URLs, page data, website domains, profiles, location, discovery presence or earlier chat history. Explicit text typed into the separate composer is the only user content transported. Public notes, Nearby and interop modes are excluded from the candidate. Closing the disclosure or stopping the session discards the private transcript in that window.
+- Opt-in sockets use bounded reconnect backoff, a short replay subscription and caps on frame size, input frames, displayed IDs, outstanding messages and the transcript. The client does not authenticate to a relay, pay, or perform proof of work automatically. A malicious operator can still censor or degrade service, and public-key disclosure creates a spam target. Manual verification of the peer key is required to bind a person to a key. [NIP-13](https://github.com/nostr-protocol/nips/blob/master/13.md) · [NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md)
+
+## BitChat and open-source compatibility
+
+BitChat at `46406a11e84eb45eca567660cfe07408160306f7` implements standard NIP-17/NIP-44/NIP-59 DMs and a separate legacy `v2:` XChaCha20-Poly1305 format. It also has an app-specific `bitchat1:` payload for mesh bridging and acknowledgements. The GhostChat candidate shares the envelope standards but uses its own inner JSON and private receipt contract, so it does not exchange messages with a stock BitChat, Damus or Amethyst client. Direct-message interoperability needs the precise standard text flavor and relay discovery mode supported by the peer, a tested protocol adapter, and separate semantics for receipts. [BitChat protocol source](https://github.com/permissionlesstech/bitchat/blob/46406a11e84eb45eca567660cfe07408160306f7/bitchat/Nostr/NostrProtocol.swift) · [BitChat embedded packets](https://github.com/permissionlesstech/bitchat/blob/46406a11e84eb45eca567660cfe07408160306f7/bitchat/Nostr/NostrEmbeddedBitChat.swift) · [Damus](https://github.com/damus-io/damus) · [Amethyst](https://github.com/vitorpamplona/amethyst)
+
+BitChat Nearby sends signed public geohash text as kind 20000 under `#g`, presence as kind 20001, and also supports location-tagged text notes. It selects relays from a geographic directory. Mesh-rendezvous subscriptions use `#r` instead. True Nearby interoperability needs matching geohash precision and tags, relay overlap, event validation and spam handling, per-channel identity policy, and explicit consent to public location. It needs a matrix against a native BitChat build, including message format and retention behavior. Website IDs and browser activity must remain independent of that geohash protocol. [BitChat filters](https://github.com/permissionlesstech/bitchat/blob/46406a11e84eb45eca567660cfe07408160306f7/bitchat/Nostr/NostrWireTypes.swift) · [BitChat geographic relay directory](https://github.com/permissionlesstech/bitchat/blob/46406a11e84eb45eca567660cfe07408160306f7/bitchat/Nostr/GeoRelayDirectory.swift)
+
+GhostChat is MIT. The candidate uses pinned `nostr-tools` 2.26.1 (Unlicense) with MIT Noble and Scure dependencies. Their notices are packaged. BitChat's repository is Unlicense and no BitChat code was copied. [nostr-tools](https://github.com/nbd-wtf/nostr-tools) · [BitChat license](https://github.com/permissionlesstech/bitchat/blob/46406a11e84eb45eca567660cfe07408160306f7/LICENSE)
+
+## Candidate evidence
+
+The 0.8.1 branch's GitHub CI stopped at the development dependency audit. The candidate pins the patched `cross-spawn` 7.1.2 and `ws` 8.23.0. The existing audit thresholds remain enforced. [cross-spawn advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [ws advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
+
+| Run | Local evidence |
+| --- | --- |
+| Exact Chrome 158 and Edge 158 ZIPs. Live Artico and public relays, WebRTC-only, Nostr-only, hybrid priority and fallback, transport deduplication and receipt state. Endpoint failure and direct receipt loss induced locally. | `.output/evidence/chrome-candidate.log`, `.output/evidence/edge-candidate.log` |
+| Exact Firefox ZIP. Native Firefox 161 with GeckoDriver for private WebRTC-only and Nostr-only. Playwright Firefox 159 for ordinary Local/Global, domain/subdomain, history, ACK and rejoin. | `.output/evidence/firefox-candidate.log`, `.output/evidence/firefox-foundation.log` |
+| Exact 0.8.1 and 0.9.0 packages exchanging ordinary domain/subdomain and Global chat over live Artico. Exact 0.8.0 and a 0.9.0 build exchanging Global chat and keeping historic subdomain messages origin-local during upgrade. | `.output/evidence/081-vs-090.log`, `.output/evidence/upgrades.log` |
+| Short relay soak in two independent Chrome profiles on one Mac. Browser offline/online is controlled. | `.output/evidence/soak-candidate.log` |
+| Unit, deterministic Chromium integration/E2E, package integrity. | `.output/evidence/unit-final.log`, `.output/evidence/fixture-e2e-final.log`, `.output/evidence/package-sha.log` |
+
+Rebuild with `pnpm release:build-all` and check with `pnpm release:verify-local`. Launch the live Chromium suite with `GHOSTCHAT_DECENTRALIZED=1 GHOSTCHAT_MEASURE=live GHOSTCHAT_EXTENSION_DIR=<extracted-zip-directory> pnpm exec playwright test -g 'private network|domain and subdomain exchange live|release build exchanges'`. Use `GHOSTCHAT_NATIVE_BROWSER=chrome` or `edge` for the respective installed browsers, and optionally set `GHOSTCHAT_CHROMIUM_PATH`. Set `GHOSTCHAT_RELAY_SOAK_MINUTES=5` and select `-g 'private relay soak'` for the short soak. For native Firefox, run `node scripts/firefox-private-smoke.mjs` with Mozilla GeckoDriver on PATH or through `GHOSTCHAT_GECKODRIVER`. The driver only opens disposable browser profiles and temporary add-ons.
+
+## Owner acceptance
+
+1. Install the same 0.9.0 candidate on two computers. Open a website on A and a subdomain of that website on B. Send a different test message each way in Local. Check both recipients see one message and the senders see an acknowledgement. Repeat in Global and reload to verify history.
+2. On both computers open **GhostChat Settings → Experimental private network → Show my public key**. Exchange the public keys privately, paste the other key and start with **WebRTC only**. Send both ways. Record the displayed transport state and receipt. Then stop and repeat in **Nostr only** with at least one shared relay, then in **WebRTC with Nostr fallback**.
+3. Repeat on the same Wi-Fi and with one computer on a phone hotspot or another Internet provider. Switch networks or sleep/wake during a session and send again. Keep the test content synthetic. If a path fails, record browser versions, approximate time, transport label and whether the sender saw relay acceptance, an authenticated receipt or timeout. For ordinary Local/Global, include the anonymous diagnostics counters if enabled. Omit URLs, IPs, keys, SDP and message content from the report.
+
+**BLOCKED:** two physical machines, separate ISP/restrictive NAT, physical hotspot, OS sleep/wake and native BitChat interoperability. Browser-offline simulation and induced endpoint failure are classified as controlled; the relays and successfully negotiated Artico connections in those runs were live. The original cross-machine root cause has not been reproduced.

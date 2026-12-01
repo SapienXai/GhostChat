@@ -1,7 +1,7 @@
 import type { ReactNode, Ref, UIEvent } from 'react'
 import { useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDownIcon } from 'lucide-react'
-import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
+import { Virtuoso, type StateSnapshot, type VirtuosoHandle } from 'react-virtuoso'
 import type { Message } from '@/domain/MessageList'
 import { Button } from '@/components/ui/button'
 
@@ -18,6 +18,7 @@ const scrollProps = {
 
 export interface MessageListHandle {
   goToMessage(index: number): void
+  rememberPosition(): void
 }
 
 interface MessageListProps<T extends Message> {
@@ -34,6 +35,8 @@ export interface TimelinePosition {
   anchor?: VisibleAnchor
   following: boolean
   lastSeen?: string
+  firstId?: string
+  snapshot?: StateSnapshot
 }
 
 interface VisibleAnchor {
@@ -76,6 +79,7 @@ export default function MessageList<T extends Message>({
   const lastFocused = useRef<HTMLElement>(null)
   const followingIntent = useRef(initialPosition.current?.following ?? true)
   const [followBottom, setFollowBottom] = useState(followingIntent.current)
+  const approachingTail = useRef(messages.length > WINDOW_THRESHOLD && followingIntent.current)
   const lastSeen = useRef(initialPosition.current?.lastSeen)
   if (followBottom) lastSeen.current = messages.at(-1)?.id
   const seenIndex = messages.findIndex((message) => message.id === lastSeen.current)
@@ -106,6 +110,7 @@ export default function MessageList<T extends Message>({
     if (!message) return
     const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
     if (windowed) {
+      approachingTail.current = false
       // A reply jump is an explicit departure from following the tail. Virtuoso's
       // at-bottom notification can arrive after the next message has already arrived.
       followingIntent.current = false
@@ -118,11 +123,28 @@ export default function MessageList<T extends Message>({
       ?.scrollIntoView({ behavior, block: 'center' })
   }
 
-  useImperativeHandle(ref, () => ({ goToMessage }))
+  const rememberPosition = () => {
+    const scroller = scrollRef.current
+    if (!scroller) return
+    const following =
+      approachingTail.current || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= BOTTOM_THRESHOLD
+    remember(scroller, following)
+    if (!following && room && positions) {
+      const saved = positions.get(room)
+      virtualRef.current?.getState((snapshot) => {
+        if (saved && positions.get(room) === saved)
+          positions.set(room, { ...saved, firstId: messages[0]?.id, snapshot })
+      })
+    }
+  }
+
+  useImperativeHandle(ref, () => ({ goToMessage, rememberPosition }))
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget
     const following = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
+    if (!following && approachingTail.current) return
+    approachingTail.current = false
     setFollowBottom(following)
     remember(el, following)
   }
@@ -136,7 +158,8 @@ export default function MessageList<T extends Message>({
     const el = scrollRef.current
     if (!el || !followBottom) return
     const observer = new ResizeObserver(() => {
-      if (windowed && followingIntent.current) virtualRef.current?.autoscrollToBottom()
+      if (!followingIntent.current) return
+      if (windowed) virtualRef.current?.autoscrollToBottom()
       else el.scrollTop = el.scrollHeight
     })
     observer.observe(el)
@@ -154,22 +177,42 @@ export default function MessageList<T extends Message>({
   }, [messages.length, windowed])
 
   const jumpToLatest = () => {
-    scrollRef.current?.focus({ preventScroll: true })
-    if (windowed) {
-      followingIntent.current = true
-      virtualRef.current?.scrollToIndex({ index: 'LAST', align: 'end' })
-    } else setFollowBottom(true)
+    const scroller = scrollRef.current
+    if (!scroller) return
+    scroller.focus({ preventScroll: true })
+    approachingTail.current = true
+    lastSeen.current = messages.at(-1)?.id
+    remember(scroller, true)
+    setFollowBottom(true)
+    if (windowed) virtualRef.current?.scrollToIndex({ index: 'LAST', align: 'end' })
   }
 
+  const acceptUserScroll = () => {
+    approachingTail.current = false
+  }
+
+  const restore = initialPosition.current?.firstId === messages[0]?.id ? initialPosition.current?.snapshot : undefined
   const anchorIndex = windowed && !followBottom ? messages.findIndex(({ id }) => id === visibleAnchor.current?.id) : -1
 
   return (
     <div
       className="relative min-h-0 flex-1"
+      onWheelCapture={acceptUserScroll}
+      onPointerDownCapture={acceptUserScroll}
+      onTouchMoveCapture={acceptUserScroll}
+      onKeyDownCapture={(event) => {
+        if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+          acceptUserScroll()
+        }
+      }}
       onScrollCapture={(event) => {
         const el = event.target
         if (windowed && el instanceof HTMLElement && el === scrollRef.current) {
-          remember(el, el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD)
+          const following = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_THRESHOLD
+          if (!following && approachingTail.current) return
+          approachingTail.current = false
+          setFollowBottom(following)
+          remember(el, following)
         }
       }}
       onFocusCapture={(event) => {
@@ -185,10 +228,13 @@ export default function MessageList<T extends Message>({
           className={scrollClass}
           data={messages}
           firstItemIndex={start.index}
+          restoreStateFrom={restore}
           initialTopMostItemIndex={
-            anchorIndex === -1
-              ? { index: 'LAST', align: 'end' }
-              : { index: anchorIndex, align: 'start', offset: visibleAnchor.current?.offset }
+            restore
+              ? undefined
+              : anchorIndex === -1
+                ? { index: 'LAST', align: 'end' }
+                : { index: anchorIndex, align: 'start', offset: visibleAnchor.current?.offset }
           }
           computeItemKey={(_index, message) => message.id}
           itemContent={(index, message) => (
@@ -197,7 +243,6 @@ export default function MessageList<T extends Message>({
           scrollerRef={(node) => {
             scrollRef.current = node instanceof HTMLElement ? node : null
           }}
-          atBottomStateChange={setFollowBottom}
           atBottomThreshold={BOTTOM_THRESHOLD}
           followOutput={(atBottom) => (atBottom && followingIntent.current ? 'auto' : false)}
           defaultItemHeight={48}

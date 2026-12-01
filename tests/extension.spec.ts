@@ -212,6 +212,9 @@ async function openProfile(
       worker,
       extensionId: new URL(worker.url()).hostname,
       close: async () => {
+        if (native === 'edge') {
+          await Promise.allSettled(context?.pages().map((page) => page.close()) ?? [])
+        }
         await context?.close()
         if (!settings.directory) await rm(profile, { force: true, recursive: true })
       }
@@ -2917,8 +2920,11 @@ test('measure populated history in the installed extension', async () => {
             await toggle.click()
             await expectGlobalScope(page, scenario.scope === 'local')
             await toggle.click()
-            await expect(last).toBeVisible({ timeout: 45_000 })
+            await expect(composer).toBeVisible()
             const scopeRoundtripMs = performance.now() - beforeSwitch
+            const latest = page.getByRole('button', { name: 'Latest messages', exact: true })
+            if (await latest.isVisible()) await latest.click()
+            await expect(last).toBeVisible({ timeout: 45_000 })
             const resizeStart = performance.now()
             await page.setViewportSize({ width: 390, height: 800 })
             await expect(composer).toBeInViewport()
@@ -3206,6 +3212,9 @@ test('long history follows new messages without losing the older reading positio
     const readingMs = performance.now() - beforeReading
     await expect(old).toBeInViewport()
     await expect.poll(async () => Math.abs((await old.boundingBox())!.y - offset)).toBeLessThanOrEqual(3)
+    await scopeControl(reader.page).click()
+    await scopeControl(reader.page).click()
+    await expect(old).toBeInViewport()
     const jump = reader.page.getByRole('button', { name: 'Latest messages', exact: true })
     await jump.click()
     await expect(reader.page.getByText('New arrival while reading above', { exact: true })).toBeInViewport()

@@ -228,6 +228,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   const timelineKey = roomScope === 'global' ? 'global' : activeLocalRoomId
   const selectedDestination = activeTab === 'discover' ? 'discover' : roomScope
   const selectDestination = (destination: Destination) => {
+    if (activeTab === 'chat' && destination !== roomScope) listRef.current?.rememberPosition()
     if (destination === 'discover') {
       onTabChange('discover')
     } else {
@@ -284,6 +285,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   }
 
   const handleJoinGlobalLobby = () => {
+    listRef.current?.rememberPosition()
     send(chatRoomDomain.command.RouteToRoomCommand(GLOBAL_LOBBY_ROOM_ID))
     onTabChange('chat')
   }

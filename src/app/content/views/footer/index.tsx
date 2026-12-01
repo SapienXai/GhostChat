@@ -216,7 +216,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
     return newMessage
   }
 
-  const handleSend = () => {
+  const handleSend = (allowRelay: boolean) => {
     const currentMessage = inputRef.current?.value ?? message
     if (!`${currentMessage}`.trim()) {
       inputRef.current?.focus()
@@ -242,6 +242,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
     }
 
     const payload = {
+      allowRelay,
       body: transformedMessage,
       atUsers,
       reply: replyTarget ?? undefined
@@ -296,7 +297,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
       if (autoCompleteListShow && autoCompleteList.length) {
         handleInjectAtSyntax(selectedUser.username)
       } else {
-        handleSend()
+        handleSend(e.nativeEvent.isTrusted)
       }
       e.preventDefault()
     }
@@ -526,7 +527,7 @@ const Footer: FC<{ draft: RoomDraft; target: string; ref?: Ref<ComposerHandle> }
           type="button"
           className="h-9 rounded-lg bg-sky-800 text-xs text-white hover:bg-sky-900 dark:bg-sky-200 dark:text-slate-950 dark:hover:bg-sky-100"
           size="sm"
-          onClick={handleSend}
+          onClick={(event) => handleSend(event.nativeEvent.isTrusted)}
         >
           Send
           <CornerDownLeftIcon className="size-3.5" aria-hidden="true" />

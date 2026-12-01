@@ -35,6 +35,8 @@ interface Events<T> {
   leave: (peerId: string) => void
   error: (error: Error) => void
   delivery: (update: DeliveryUpdate) => void
+  directReceipt: (id: string, peer: string) => void
+  control: (value: unknown, peer: string) => void
   status: (status: RoomStatus) => void
 }
 
@@ -42,6 +44,7 @@ interface Pending {
   targets: Set<string>
   messageId: string
   timer: ReturnType<typeof setTimeout>
+  perPeer?: boolean
 }
 
 const PROFILE_TIMEOUT_MS = 25_000
@@ -214,7 +217,22 @@ export class RoomTransport<T extends Packet> {
     }
   }
 
-  sendMessage = (message: T, target?: string | string[], confirm = false): Delivery => {
+  onDirectReceipt = (callback: Events<T>['directReceipt']) => {
+    this.events.on('directReceipt', callback)
+    return () => this.events.off('directReceipt', callback)
+  }
+
+  onControl = (callback: Events<T>['control']) => {
+    this.events.on('control', callback)
+    return () => this.events.off('control', callback)
+  }
+
+  sendControl = (value: unknown, id: string) => {
+    const room = this.active?.room
+    if (room && this.identities.has(id)) this.sendToPeers(room, JSON.stringify({ roomControl: value }), [id])
+  }
+
+  sendMessage = (message: T, target?: string | string[], confirm = false, perPeer = false): Delivery => {
     const parsed = this.parse(message)
     if (!parsed) return 'unconfirmed'
     const room = this.active?.room
@@ -243,6 +261,7 @@ export class RoomTransport<T extends Packet> {
     this.pending.set(packetId, {
       targets: new Set(targets),
       messageId: message.id,
+      perPeer,
       timer: setTimeout(() => retry(1), 900)
     })
     this.sendToPeers(room, wire, targets)
@@ -319,9 +338,19 @@ export class RoomTransport<T extends Packet> {
     try {
       const envelope = JSON.parse(raw)
       if (!envelope || typeof envelope !== 'object') return
+      if ('roomControl' in envelope) {
+        if (raw.length <= 3000 && this.identities.has(sender)) this.events.emit('control', envelope.roomControl, sender)
+        return
+      }
       if (typeof envelope.ack === 'string') {
-        if (this.identities.has(sender) && this.pending.get(envelope.ack)?.targets.has(sender))
-          this.finish(envelope.ack, 'acknowledged')
+        const pending = this.pending.get(envelope.ack)
+        if (!this.identities.has(sender) || !pending?.targets.has(sender)) return
+        if (!pending.perPeer) this.finish(envelope.ack, 'acknowledged')
+        else {
+          pending.targets.delete(sender)
+          this.events.emit('directReceipt', pending.messageId, sender)
+          if (!pending.targets.size) this.finish(envelope.ack, 'acknowledged')
+        }
         return
       }
       if (typeof envelope.packetId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(envelope.packetId)) return
@@ -378,6 +407,7 @@ export class RoomTransport<T extends Packet> {
     if (!pending) return
     clearTimeout(pending.timer)
     this.pending.delete(packetId)
+    if (pending.perPeer) return
     recordNetworkEvent(result === 'acknowledged' ? 'delivery-acknowledged' : 'delivery-unconfirmed')
     this.events.emit('delivery', { id: pending.messageId, state: result })
   }

@@ -200,3 +200,29 @@ test('room setup continues retrying after the initial recovery window', (context
   assert.equal(peer.rooms.length, 1)
   transport.leaveRoom()
 })
+
+test('multi-transport sends report each direct recipient once and ignore other acknowledgements', () => {
+  const peer = new TestPeer()
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'room', parseChatMessage)
+  const confirmed: string[] = []
+  const aggregate: string[] = []
+  transport.onDirectReceipt((id, source) => confirmed.push(id + ':' + source))
+  transport.onDelivery(({ state }) => aggregate.push(state))
+  transport.joinRoom()
+  const room = peer.rooms[0]
+  for (const source of ['first', 'second']) {
+    room.emit('join', source)
+    room.emit('message', packet('sync-' + source, { ...presence, userId: source, peerId: source }), source)
+  }
+  assert.equal(transport.sendMessage({ ...text, peerId: 'local-peer' }, undefined, true, true), 'sending')
+  const { packetId } = JSON.parse(room.sent[0].data)
+  const ack = JSON.stringify({ ack: packetId })
+  room.emit('message', ack, 'not-a-target')
+  room.emit('message', ack, 'first')
+  room.emit('message', ack, 'first')
+  assert.deepEqual(confirmed, ['message:first'])
+  room.emit('message', ack, 'second')
+  assert.deepEqual(confirmed, ['message:first', 'message:second'])
+  assert.deepEqual(aggregate, [])
+  transport.leaveRoom()
+})

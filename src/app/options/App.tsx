@@ -5,6 +5,7 @@ import { useRemeshDomain, useRemeshQuery } from 'remesh-react'
 import UserInfoDomain from '@/domain/UserInfo'
 import useExtensionTheme from '@/hooks/useExtensionTheme'
 import Link from '@/components/link'
+import RoomFallback from './components/room-fallback'
 import ProfileForm from './components/profile-form'
 import VersionLink from './components/version-link'
 
@@ -26,6 +27,7 @@ export default function App() {
             </span>
             <h1 className="text-2xl font-semibold tracking-tight">GhostChat settings</h1>
           </header>
+          <RoomFallback />
           <ProfileForm />
           <details
             className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800"

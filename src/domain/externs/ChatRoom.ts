@@ -13,7 +13,7 @@ export interface ChatRoom {
   setScope: (scope: RoomScope) => void
   onStatus: (callback: (status: RoomStatus) => void) => Unsubscribe
   onReady: (callback: (roomId: string) => void) => Unsubscribe
-  sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean) => Delivery
+  sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean, allowRelay?: boolean) => Delivery
   onDelivery: (callback: (update: DeliveryUpdate) => void) => Unsubscribe
   onMessage: (callback: (message: RoomMessage) => void) => Unsubscribe
   leaveRoom: () => void

@@ -53,7 +53,7 @@ function SimulatedGroup({ label, characters }: { label: string; characters: Simu
   )
 }
 
-export default function Header() {
+export default function Header({ onConnectionSettings }: { onConnectionSettings?: () => void }) {
   const site = getSiteInfo()
   const web3 = detectWeb3Context()
   const local = useRemeshDomain(ChatRoomDomain())
@@ -286,6 +286,9 @@ export default function Header() {
                 <Settings2Icon aria-hidden="true" />
                 Settings
               </ActionMenuItem>
+              {onConnectionSettings && (
+                <ActionMenuItem onSelect={onConnectionSettings}>Connection privacy</ActionMenuItem>
+              )}
             </ActionMenuContent>
           </ActionMenu>
         </div>

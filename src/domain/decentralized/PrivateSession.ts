@@ -62,18 +62,19 @@ export class PrivateSession {
     this.relays =
       mode === 'webrtc'
         ? []
-        : relays.map(
-            (url) =>
-              new RelayTransport(
-                url,
-                getPublicKey(secret),
-                (status) => callbacks.onRelay(url, status),
-                (event) => this.receive(event, 'Nostr'),
-                (id) => {
-                  if (this.pending.has(id)) callbacks.onDelivery(id, 'relay-accepted')
-                }
-              )
-          )
+        : relays.map((url) => {
+            const relay = new RelayTransport(
+              url,
+              (status) => callbacks.onRelay(url, status),
+              (id) => {
+                if (this.pending.has(id)) callbacks.onDelivery(id, 'relay-accepted')
+              }
+            )
+            relay.subscribe('ghostchat-pair', { kinds: [1059], '#p': [getPublicKey(secret)], limit: 16 }, (event) =>
+              this.receive(event, 'Nostr')
+            )
+            return relay
+          })
     this.timer = setInterval(this.pump, 1000)
   }
 

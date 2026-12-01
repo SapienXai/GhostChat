@@ -16,7 +16,8 @@ import DanmakuContainer from './components/danmaku-container'
 import DanmakuDomain from '@/domain/Danmaku'
 import AppStatusDomain from '@/domain/AppStatus'
 import { cn } from '@/utils'
-import { parseRoomId } from '@/utils/roomRouting'
+import { getCurrentDomainRoomId, GLOBAL_LOBBY_ROOM_ID, parseRoomId, type RoomId } from '@/utils/roomRouting'
+import RoomConnection from './components/room-connection'
 import useExtensionTheme from '@/hooks/useExtensionTheme'
 import VirtualRoomDomain from '@/domain/VirtualRoom'
 import useAwayDetection from '@/hooks/useAwayDetection'
@@ -34,6 +35,7 @@ if (import.meta.env.FIREFOX) {
 }
 
 export default function App() {
+  const [connectionSettings, setConnectionSettings] = useState<RoomId>()
   const [activeTab, setActiveTab] = useState<MainTab>('chat')
   const send = useRemeshSend()
   const chatRoomDomain = useRemeshDomain(ChatRoomDomain())
@@ -57,6 +59,7 @@ export default function App() {
         : 'Loading chat history…'
   const userInfoLoadFinished = useRemeshQuery(userInfoDomain.query.UserInfoLoadIsFinishedQuery())
   const appStatusDomain = useRemeshDomain(AppStatusDomain())
+  const appOpen = useRemeshQuery(appStatusDomain.query.OpenQuery())
   const appStatusLoadIsFinished = useRemeshQuery(appStatusDomain.query.StatusLoadIsFinishedQuery())
 
   const userInfo = useRemeshQuery(userInfoDomain.query.UserInfoQuery())
@@ -114,6 +117,12 @@ export default function App() {
   const themeMode = useExtensionTheme(userInfo?.themeMode)
   const roomKey = scope === 'global' ? 'global' : localRoomId
   const localRoom = parseRoomId(localRoomId)
+  const connectionRoom =
+    scope === 'global'
+      ? GLOBAL_LOBBY_ROOM_ID
+      : localRoom?.type === 'domain' && localRoom.roomId === getCurrentDomainRoomId()
+        ? localRoom.roomId
+        : undefined
   const target =
     scope === 'global' ? 'Global lobby' : localRoom?.type === 'domain' ? localRoom.hostname : window.location.hostname
   const composer = useRef<ComposerHandle>(null)
@@ -138,7 +147,24 @@ export default function App() {
               <Setup hostname={window.location.hostname} />
             ) : userInfoLoadFinished ? (
               <>
-                <Header />
+                <Header
+                  onConnectionSettings={
+                    connectionRoom
+                      ? () =>
+                          setConnectionSettings((previous) =>
+                            previous === connectionRoom ? undefined : connectionRoom
+                          )
+                      : undefined
+                  }
+                />
+                {connectionRoom && (
+                  <RoomConnection
+                    key={connectionRoom}
+                    room={connectionRoom}
+                    active={appOpen && activeTab === 'chat' && userInfoSetFinished && messageListLoadFinished}
+                    show={connectionSettings === connectionRoom}
+                  />
+                )}
                 <Main
                   activeTab={activeTab}
                   onTabChange={setActiveTab}

@@ -4,7 +4,8 @@ import { MAX_FRAME_LENGTH } from './envelope'
 export const RELAYS = ['wss://nos.lol', 'wss://nostr.oxtr.dev', 'wss://relay.ditto.pub'] as const
 export type RelayUrl = (typeof RELAYS)[number]
 export type RelayStatus = 'connecting' | 'subscribed' | 'unavailable' | 'offline'
-const SUBSCRIPTION = 'ghostchat-pair'
+type Filter = { kinds: number[]; limit: number; '#p'?: string[]; '#t'?: string[] }
+type Subscription = { filter: Filter; receive: (event: Event) => void }
 
 export class RelayTransport {
   private socket?: WebSocket
@@ -15,18 +16,30 @@ export class RelayTransport {
   private ready = false
   private rateStarted = 0
   private frames = 0
+  private readonly subscriptions = new Map<string, Subscription>()
   private readonly published = new Set<string>()
 
   constructor(
     readonly url: RelayUrl,
-    private readonly recipient: string,
     private readonly status: (state: RelayStatus) => void,
-    private readonly receive: (event: Event) => void,
-    private readonly accepted: (id: string) => void
+    private readonly accepted: (id: string) => void = () => {}
   ) {
     globalThis.addEventListener('online', this.connect)
     globalThis.addEventListener('offline', this.offline)
     this.connect()
+  }
+
+  subscribe(id: string, filter: Filter, receive: Subscription['receive']) {
+    this.subscriptions.set(id, { filter, receive })
+    this.request(id, filter)
+    return () => {
+      this.subscriptions.delete(id)
+      if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(['CLOSE', id]))
+    }
+  }
+
+  private request(id: string, filter: Filter) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(['REQ', id, filter]))
   }
 
   publish(event: Event) {
@@ -73,7 +86,7 @@ export class RelayTransport {
     this.deadline = setTimeout(() => this.failed(socket), 8000)
     socket.addEventListener('open', () => {
       if (socket !== this.socket) return
-      socket.send(JSON.stringify(['REQ', SUBSCRIPTION, { kinds: [1059], '#p': [this.recipient], limit: 16 }]))
+      for (const [id, subscription] of this.subscriptions) this.request(id, subscription.filter)
     })
     socket.addEventListener('error', () => this.failed(socket))
     socket.addEventListener('close', () => this.failed(socket))
@@ -93,16 +106,17 @@ export class RelayTransport {
         const frame = JSON.parse(data)
         if (!Array.isArray(frame)) return
         const [kind, id, value] = frame
-        if (kind === 'EOSE' && id === SUBSCRIPTION) {
+        const subscription = this.subscriptions.get(id)
+        if (kind === 'EOSE' && subscription) {
           clearTimeout(this.deadline)
           this.attempts = 0
           this.ready = true
           this.status('subscribed')
-        } else if (kind === 'EVENT' && id === SUBSCRIPTION) {
-          this.receive(value)
+        } else if (kind === 'EVENT' && subscription) {
+          subscription.receive(value)
         } else if (kind === 'OK' && value === true && this.published.has(id)) {
           this.accepted(id)
-        } else if (kind === 'CLOSED' && id === SUBSCRIPTION) {
+        } else if (kind === 'CLOSED' && subscription) {
           this.failed(socket)
         }
       } catch {

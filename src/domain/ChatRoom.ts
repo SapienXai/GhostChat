@@ -389,7 +389,10 @@ const ChatRoomDomain = Remesh.domain({
 
     const SendTextMessageCommand = domain.command({
       name: 'Room.SendTextMessageCommand',
-      impl: ({ get }, message: string | { body: string; atUsers: AtUser[]; reply?: MessageReply }) => {
+      impl: (
+        { get },
+        message: string | { body: string; atUsers: AtUser[]; reply?: MessageReply; allowRelay?: boolean }
+      ) => {
         const self = get(SelfUserQuery())
         const localRoomId = get(ActiveLocalRoomIdQuery())
         const fromInfo: MessageFromInfo = sharedRoomInfo(localRoomId)
@@ -406,7 +409,12 @@ const ChatRoomDomain = Remesh.domain({
           fromInfo
         }
 
-        const delivery = chatRoomExtern.sendMessage(textMessage, undefined, true)
+        const delivery = chatRoomExtern.sendMessage(
+          textMessage,
+          undefined,
+          true,
+          typeof message !== 'string' && message.allowRelay === true
+        )
         const listMessage: NormalMessage = {
           ...textMessage,
           delivery,

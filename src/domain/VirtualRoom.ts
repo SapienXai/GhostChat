@@ -499,7 +499,7 @@ const VirtualRoomDomain = Remesh.domain({
           fromInfo
         }
 
-        const delivery = virtualRoomExtern.sendMessage(globalTextMessage, undefined, true)
+        const delivery = virtualRoomExtern.sendMessage(globalTextMessage, undefined, true, message.allowRelay === true)
         return [
           SendGlobalTextMessageEvent(globalTextMessage),
           UpsertGlobalTextMessageCommand({ message: globalTextMessage, delivery })

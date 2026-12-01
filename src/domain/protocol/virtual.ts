@@ -56,6 +56,7 @@ export interface GlobalTextMessage extends MessageUser {
 }
 
 export interface GlobalTextInput {
+  allowRelay?: boolean
   id: string
   sendTime: number
   body: string

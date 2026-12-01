@@ -60,6 +60,7 @@ async function openProfile(
     bfcache?: boolean
     reduceMotion?: boolean
     hasTouch?: boolean
+    blockedHosts?: string[]
   } = {}
 ) {
   const profile = settings.directory ?? (await mkdtemp(join(tmpdir(), 'ghostchat-e2e-')))
@@ -100,6 +101,9 @@ async function openProfile(
       viewport: { width: 1120, height: 800 },
       args: [
         ...fixtureArgs,
+        ...(settings.blockedHosts?.length
+          ? [`--host-resolver-rules=${settings.blockedHosts.map((host) => `MAP ${host} ~NOTFOUND`).join(', ')}`]
+          : []),
         ...(native === 'edge'
           ? [
               `--user-data-dir=${profile}`,
@@ -3463,5 +3467,259 @@ test('private relay soak and browser network recovery', async () => {
     }
   } finally {
     await a.close()
+  }
+})
+
+test('room fallback consent is off by default and requires the extension settings page', async () => {
+  const profile = await openProfile('consent')
+  try {
+    await openWidget(profile.page, 'consent')
+    await profile.page.getByRole('button', { name: 'Room options' }).click()
+    await profile.page.getByRole('menuitem', { name: 'Connection privacy' }).click()
+    const button = profile.page.getByRole('button', { name: 'Manage connection fallback' })
+    await expect(profile.page.getByText('This room uses direct connections.')).toBeVisible()
+    await expect(profile.page.getByRole('checkbox', { name: 'Allow connection fallback in this room' })).toHaveCount(0)
+    const open = profile.context.pages().length
+    await button.evaluate((element) => (element as HTMLButtonElement).click())
+    expect(profile.context.pages().length).toBe(open)
+    const [options] = await Promise.all([profile.context.waitForEvent('page'), button.click()])
+    expect(new URL(options.url()).protocol).toBe('chrome-extension:')
+    const checkbox = options.getByRole('checkbox', { name: 'Allow connection fallback in this room' })
+    await expect(checkbox).toBeEnabled()
+    await expect(checkbox).not.toBeChecked()
+    await checkbox.evaluate((input) => (input as HTMLInputElement).click())
+    await expect(checkbox).not.toBeChecked()
+    const values = await profile.options.evaluate(async () => {
+      const api = (globalThis as typeof globalThis & { chrome: typeof Browser }).chrome
+      return Object.keys(await api.storage.local.get()).filter((key) => key.startsWith('ghostchat.relay-consent.v1:'))
+    })
+    expect(values).toEqual([])
+  } finally {
+    await profile.close()
+  }
+})
+
+async function auditRoomSockets(worker: Awaited<ReturnType<typeof openProfile>>['worker']) {
+  await worker.evaluate(() => {
+    const runtime = globalThis as typeof globalThis & { roomEvidence?: string[] }
+    runtime.roomEvidence = []
+    const send = WebSocket.prototype.send
+    WebSocket.prototype.send = function (data) {
+      if (typeof data === 'string') runtime.roomEvidence!.push(data)
+      return send.call(this, data)
+    }
+  })
+  return () =>
+    worker.evaluate(
+      () =>
+        (globalThis as typeof globalThis & { roomEvidence?: string[] }).roomEvidence?.map((row) => JSON.parse(row)) ??
+        []
+    )
+}
+
+async function changeRoomFallback(profile: Awaited<ReturnType<typeof openProfile>>, enabled: boolean) {
+  const { page, context } = profile
+  const button = page.getByRole('button', { name: 'Manage connection fallback' })
+  if (!(await button.isVisible())) {
+    await page.getByRole('button', { name: 'Room options' }).click()
+    await page.getByRole('menuitem', { name: 'Connection privacy' }).click()
+  }
+  const [settings] = await Promise.all([context.waitForEvent('page'), button.click()])
+  try {
+    const choice = settings.getByRole('checkbox', { name: 'Allow connection fallback in this room' })
+    await expect(choice).toBeEnabled()
+    await expect(choice).toBeChecked({ checked: !enabled })
+    await choice.click()
+    await expect(choice).toBeChecked({ checked: enabled })
+  } finally {
+    await settings.close()
+  }
+}
+
+test('exact unified Website and Global across live WebRTC and relays', async () => {
+  test.skip(process.env.GHOSTCHAT_UNIFIED_LIVE !== '1', 'Uses the exact candidate and live public relays')
+  test.setTimeout(130_000)
+  const room = 'unified-' + crypto.randomUUID().slice(0, 10) + '.net'
+  const hostnames = [room, 'app.' + room, 'www.' + room]
+  const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
+  try {
+    profiles.push(await openProfile('direct-a', { blockedHosts: ['nos.lol'] }))
+    profiles.push(await openProfile('direct-b'))
+    profiles.push(await openProfile('relay-c', { blockedHosts: ['0.artico.dev', 'relay.ditto.pub'] }))
+    const [a, b, c] = profiles as [(typeof profiles)[number], (typeof profiles)[number], (typeof profiles)[number]]
+    const sockets = await Promise.all(profiles.map(({ worker }) => auditRoomSockets(worker)))
+    await Promise.all(
+      profiles.map(async (profile, index) => {
+        const hostname = hostnames[index]!
+        await profile.context.route('https://' + hostname + '/**', (route) =>
+          route.fulfill({
+            body: '<!doctype html><title>Unified smoke synthetic page</title>',
+            contentType: 'text/html'
+          })
+        )
+        await openWidgetAt(profile.page, hostname)
+        await expect(profile.page.getByRole('button', { name: 'Room options' })).toBeVisible()
+      })
+    )
+    expect(await sockets[0]!()).toEqual([])
+    await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 20_000 })
+    const row = (page: Page, body: string) => page.locator('[data-message-id]').filter({ hasText: body })
+    const exactReceipt = (page: Page, body: string) => peerAcknowledgement(row(page, body)).last()
+    await Promise.all(profiles.map((profile) => changeRoomFallback(profile, true)))
+    await expect(c.page.getByRole('button', { name: '3 people here', exact: true })).toBeVisible({ timeout: 35_000 })
+    await expect(a.page.getByRole('button', { name: '3 people here', exact: true })).toBeVisible({ timeout: 15_000 })
+
+    const messages = (frames: unknown[][]) =>
+      frames.filter(([type, event]) => type === 'EVENT' && (event as { kind?: number }).kind === 1059)
+    const subscribedKeys = (frames: unknown[][]) =>
+      frames.flatMap(([type, , filter]) => (type === 'REQ' ? ((filter as { '#p'?: string[] })['#p'] ?? []) : []))
+    const relayOnlyKeys = new Set(subscribedKeys(await sockets[2]!()))
+    expect(relayOnlyKeys.size).toBe(1)
+    const initial = 'synthetic mixed website ' + crypto.randomUUID()
+    await sendText(a.page, initial)
+    for (const peer of [b, c]) await expect(row(peer.page, initial)).toHaveCount(1, { timeout: 18_000 })
+    await expect(exactReceipt(a.page, initial)).toBeVisible({ timeout: 20_000 })
+    const recipients = new Set(
+      messages(await sockets[0]!()).flatMap(([, event]) =>
+        (event as { tags: string[][] }).tags.filter(([name]) => name === 'p').map(([, key]) => key)
+      )
+    )
+    expect(recipients).toEqual(relayOnlyKeys)
+    const returnText = 'synthetic relay return ' + crypto.randomUUID()
+    await sendText(c.page, returnText)
+    for (const peer of [a, b]) await expect(row(peer.page, returnText)).toHaveCount(1, { timeout: 18_000 })
+    await expect(exactReceipt(c.page, returnText)).toBeVisible({ timeout: 20_000 })
+    const siteFrames = await sockets[0]!()
+    expect(messages(siteFrames).length).toBeGreaterThan(0)
+    expect(JSON.stringify(siteFrames)).not.toContain(room)
+    expect(JSON.stringify(siteFrames)).not.toContain(initial)
+    console.log('Live Website delivery across apex, app, www, one receiver without Artico')
+
+    await changeRoomFallback(c, false)
+    await c.page.reload()
+    await expect(c.page.getByRole('button', { name: 'Room options' })).toBeVisible({ timeout: 15_000 })
+    await expect(row(c.page, initial)).toHaveCount(1)
+    for (const { page } of profiles) await page.getByRole('switch', { name: /local and global/i }).click()
+    await Promise.all(profiles.map((profile) => changeRoomFallback(profile, true)))
+    await expect(c.page.getByRole('button', { name: '3 people here', exact: true })).toBeVisible({ timeout: 35_000 })
+    const global = 'synthetic mixed global ' + crypto.randomUUID()
+    await sendText(c.page, global)
+    for (const peer of [a, b]) await expect(row(peer.page, global)).toHaveCount(1, { timeout: 20_000 })
+    await expect(exactReceipt(c.page, global)).toBeVisible({ timeout: 20_000 })
+    expect(JSON.stringify(await sockets[2]!())).not.toContain(room)
+    console.log('Live Global delivery with independent consent and no current-site metadata')
+  } finally {
+    await Promise.all(profiles.map((profile) => profile.close()))
+  }
+})
+
+test('live rooms with disjoint relay sets keep undelivered messages local', async () => {
+  test.skip(process.env.GHOSTCHAT_UNIFIED_LIVE !== '1', 'Requires live public relays and DNS isolation')
+  const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
+  try {
+    profiles.push(
+      await openProfile('disjoint-a', { blockedHosts: ['0.artico.dev', 'nostr.oxtr.dev', 'relay.ditto.pub'] })
+    )
+    profiles.push(await openProfile('disjoint-b', { blockedHosts: ['0.artico.dev', 'nos.lol', 'relay.ditto.pub'] }))
+    const room = 'disjoint-' + crypto.randomUUID().slice(0, 10)
+    const taps = await Promise.all(profiles.map(({ worker }) => auditRoomSockets(worker)))
+    for (const profile of profiles) {
+      await openWidget(profile.page, room)
+      await changeRoomFallback(profile, true)
+    }
+    for (const tap of taps) {
+      await expect
+        .poll(
+          async () =>
+            (await tap()).some(
+              ([kind, event]: unknown[]) => kind === 'EVENT' && (event as { kind?: number }).kind === 20627
+            ),
+          { timeout: 12_000 }
+        )
+        .toBe(true)
+    }
+    const [a, b] = profiles
+    const value = 'synthetic no overlap ' + crypto.randomUUID()
+    await sendText(a!.page, value)
+    await expect(a!.page.locator('[data-message-id]').filter({ hasText: value }).getByText('Local only')).toBeVisible()
+    await expect(b!.page.locator('[data-message-id]').filter({ hasText: value })).toHaveCount(0)
+    await expect(a!.page.getByText('Connected', { exact: true })).toHaveCount(0)
+    await expect(b!.page.getByText('Connected', { exact: true })).toHaveCount(0)
+    console.log('Each profile advertised to its own public relay; no peer or delivery was invented')
+  } finally {
+    await Promise.all(profiles.map((profile) => profile.close()))
+  }
+})
+
+test('unified relay room stays connected with a shared connection budget', async () => {
+  const directOnly = process.env.GHOSTCHAT_SOAK_DIRECT === '1'
+  const minutes = Number(process.env.GHOSTCHAT_UNIFIED_SOAK ?? 0)
+  test.skip(!Number.isInteger(minutes) || minutes < 1 || minutes > 60, 'Set GHOSTCHAT_UNIFIED_SOAK (1–60)')
+  test.setTimeout(minutes * 60_000 + 100_000)
+  const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
+  try {
+    const blockedHosts = directOnly ? [] : ['0.artico.dev']
+    profiles.push(await openProfile('unified-soak-a', { blockedHosts }))
+    profiles.push(await openProfile('unified-soak-b', { blockedHosts }))
+    const [a, b] = profiles as [(typeof profiles)[number], (typeof profiles)[number]]
+    const room = 'unified-soak-' + crypto.randomUUID().slice(0, 10)
+    await a.worker.evaluate(() => {
+      const runtime = globalThis as typeof globalThis & { testSockets?: Map<string, WebSocket> }
+      runtime.testSockets = new Map()
+      const send = WebSocket.prototype.send
+      WebSocket.prototype.send = function (data) {
+        runtime.testSockets!.set(this.url, this)
+        return send.call(this, data)
+      }
+    })
+    for (const profile of profiles) {
+      await openWidget(profile.page, room)
+      if (!directOnly) await changeRoomFallback(profile, true)
+    }
+    for (const { page } of profiles)
+      await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 22_000 })
+    const extra = await a.context.newPage()
+    await openWidget(extra, room)
+    await expect(extra.getByText('Connected', { exact: true })).toBeVisible({ timeout: 22_000 })
+    const connectionCount = () =>
+      a.worker.evaluate(() => {
+        const runtime = globalThis as typeof globalThis & { testSockets?: Map<string, WebSocket> }
+        return [...(runtime.testSockets?.values() ?? [])].filter((socket) => socket.readyState === WebSocket.OPEN)
+          .length
+      })
+    const pool = await connectionCount()
+    if (directOnly) expect(pool).toBe(0)
+    else {
+      expect(pool).toBeGreaterThanOrEqual(2)
+      expect(pool).toBeLessThanOrEqual(3)
+    }
+    const before = await processSample(profiles)
+    for (let minute = 0; minute <= minutes; minute++) {
+      if (minute) await new Promise((resume) => setTimeout(resume, 60_000))
+      if (!directOnly && minute === 1) {
+        await a.worker.evaluate(() => {
+          const runtime = globalThis as typeof globalThis & { testSockets?: Map<string, WebSocket> }
+          runtime.testSockets?.get('wss://nos.lol/')?.close()
+        })
+      }
+      const from = minute % 2 ? b : a
+      const to = minute % 2 ? a : b
+      const value = 'synthetic unified soak ' + crypto.randomUUID()
+      const started = performance.now()
+      await sendText(from.page, value)
+      await expect(to.page.locator('[data-message-id]').filter({ hasText: value })).toHaveCount(1, { timeout: 17_000 })
+      await expect(peerAcknowledgement(from.page.locator('[data-message-id]').filter({ hasText: value }))).toBeVisible({
+        timeout: 18_000
+      })
+      console.log('UNIFIED_SOAK_RECEIPT', { minute, elapsedMs: Math.round(performance.now() - started) })
+    }
+    const after = await processSample(profiles)
+    expect(await connectionCount()).toBeLessThanOrEqual(3)
+    console.log(
+      'UNIFIED_SOAK_RESOURCES',
+      JSON.stringify({ before, after, socketsBefore: pool, socketsAfter: await connectionCount() })
+    )
+  } finally {
+    await Promise.all(profiles.map((profile) => profile.close()))
   }
 })

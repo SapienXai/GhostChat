@@ -1,7 +1,9 @@
 import { ChatRoomExtern } from '@/domain/externs/ChatRoom'
 import type { ChatRoom, RoomScope } from '@/domain/externs/ChatRoom'
-import { parseChatMessage } from '@/domain/protocol/chat'
+import { parseChatMessage, SendType, type RoomMessage } from '@/domain/protocol/chat'
 import { GLOBAL_LOBBY_ROOM_ID, getCurrentDomainRoomId, toTransportRoomId } from '@/utils/roomRouting'
+import { isRelayUserId, relayUserId } from '../unified/channel'
+import { UnifiedRoom } from '../unified/UnifiedRoom'
 import Peer from './Peer'
 import { RoomTransport } from './RoomTransport'
 
@@ -9,7 +11,25 @@ let scope: RoomScope = 'local'
 let localRoomId: string = toTransportRoomId(getCurrentDomainRoomId())
 const globalRoomId = toTransportRoomId(GLOBAL_LOBBY_ROOM_ID)
 const roomId = () => (scope === 'global' ? globalRoomId : localRoomId)
-const transport = new RoomTransport(Peer.getInstance(), roomId, parseChatMessage)
+const transport = new RoomTransport(Peer.getInstance(), roomId, (value) => {
+  const packet = parseChatMessage(value)
+  return packet && !isRelayUserId(packet.userId) ? packet : null
+})
+const unified = new UnifiedRoom<RoomMessage>(transport, roomId, ({ id, key, name, avatar, body }) => {
+  const base = {
+    id,
+    peerId: key,
+    userId: relayUserId(key),
+    username: name,
+    userAvatar: avatar ?? '',
+    sendTime: Date.now()
+  }
+  return body === undefined
+    ? { ...base, type: SendType.SyncUser, joinTime: base.sendTime, lastMessageTime: base.sendTime }
+    : { ...base, type: SendType.Text, body, atUsers: [] }
+})
+
+export const activateWebsiteRelay = unified.setRelayRoom
 
 const chatRoom: ChatRoom = {
   get peerId() {
@@ -24,23 +44,28 @@ const chatRoom: ChatRoom = {
   setScope(next) {
     if (next === scope) return
     // The domain issues the next join after applying its new scope.
+    unified.setRelayRoom()
     transport.leaveRoom()
     scope = next
   },
   setLocalRoomId(next) {
     if (next === localRoomId) return
+    unified.setRelayRoom()
     localRoomId = next
     if (scope === 'local') transport.switchRoom()
   },
   joinRoom: transport.joinRoom,
-  leaveRoom: transport.leaveRoom,
-  sendMessage: transport.sendMessage,
-  onDelivery: transport.onDelivery,
-  onMessage: transport.onMessage,
-  onStatus: transport.onStatus,
-  onReady: transport.onReady,
+  leaveRoom: () => {
+    unified.setRelayRoom()
+    transport.leaveRoom()
+  },
+  sendMessage: unified.sendMessage,
+  onDelivery: unified.onDelivery,
+  onMessage: unified.onMessage,
+  onStatus: unified.onStatus,
+  onReady: unified.onReady,
   onJoinRoom: transport.onJoinRoom,
-  onLeaveRoom: transport.onLeaveRoom,
+  onLeaveRoom: unified.onLeaveRoom,
   onError: transport.onError
 }
 

@@ -6,7 +6,7 @@ export interface VirtualRoom {
   readonly peerId: string
   readonly roomId: string
   joinRoom: () => void
-  sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean) => Delivery
+  sendMessage: (message: RoomMessage, id?: string | string[], confirm?: boolean, allowRelay?: boolean) => Delivery
   onStatus: (callback: (status: RoomStatus) => void) => Unsubscribe
   onReady: (callback: (roomId: string) => void) => Unsubscribe
   onDelivery: (callback: (update: DeliveryUpdate) => void) => Unsubscribe

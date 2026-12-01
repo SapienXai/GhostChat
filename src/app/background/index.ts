@@ -5,7 +5,8 @@ import type { Browser } from 'wxt/browser'
 import { createHistoryStore, historyRevisionKey, isHistoryKey } from '@/domain/impls/historyStore'
 import { parseChatMessage, SendType } from '@/domain/protocol/chat'
 import { parseWebUrl } from '@/utils/sharedSiteInfo'
-import { normalizeRoomHostname } from '@/utils/roomRouting'
+import { installUnifiedRooms } from '@/domain/unified/background'
+import { createDomainRoomId, GLOBAL_LOBBY_ROOM_ID, normalizeRoomHostname } from '@/utils/roomRouting'
 
 const notificationPrefix = 'ghostchat-message:'
 const notificationID = /^ghostchat-message:(\d+):[a-zA-Z0-9_-]{1,80}$/
@@ -13,6 +14,7 @@ const notificationID = /^ghostchat-message:(\d+):[a-zA-Z0-9_-]{1,80}$/
 export default defineBackground({
   type: 'module',
   main() {
+    installUnifiedRooms()
     const history = createHistoryStore()
     const pendingNotifications = new Set<string>()
     messenger.onMessage(EVENT.HISTORY_STORAGE, async ({ data, sender }) => {
@@ -35,6 +37,15 @@ export default defineBackground({
 
     messenger.onMessage(EVENT.OPTIONS_PAGE_OPEN, async ({ sender }) => {
       if (sender.id === browser.runtime.id) await browser.runtime.openOptionsPage()
+    })
+
+    messenger.onMessage(EVENT.ROOM_FALLBACK_OPTIONS, async ({ data, sender }) => {
+      const url = parseWebUrl(sender.url)
+      if (sender.id !== browser.runtime.id || sender.frameId !== 0 || sender.tab?.id === undefined || !url) return
+      if (data !== GLOBAL_LOBBY_ROOM_ID && data !== createDomainRoomId(url.hostname)) return
+      await browser.tabs.create({
+        url: browser.runtime.getURL('/options.html') + '#fallback=' + encodeURIComponent(data)
+      })
     })
 
     messenger.onMessage(EVENT.NOTIFICATION_PUSH, async ({ data, sender }) => {

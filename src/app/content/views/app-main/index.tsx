@@ -1,6 +1,6 @@
 import { type ReactNode, type FC, useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react'
 import { usePointerGesture } from '@/hooks/usePointerGesture'
-import { clampLauncher, clampPanelWidth } from '@/utils/widgetGeometry'
+import { clampLauncher, clampPanelWidth, LAUNCHER_SIZE } from '@/utils/widgetGeometry'
 import { GripVerticalIcon } from 'lucide-react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import AppStatusDomain from '@/domain/AppStatus'
@@ -62,11 +62,14 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
   const right = x >= width / 2
   const panelWidth = clampPanelWidth(previewWidth ?? storedWidth, width)
   const reduceMotion = useReducedMotion()
-  const above = y - 54
+  const above = y - LAUNCHER_SIZE - 10
   const below = height - y - 18
   const panelHeight = Math.min(660, Math.max(0, Math.max(above, below) - 8))
   const panelTop = above >= below ? above - panelHeight : y + 10
-  const panelLeft = Math.max(8, Math.min(right ? x + 22 - panelWidth : x - 22, width - panelWidth - 8))
+  const panelLeft = Math.max(
+    8,
+    Math.min(right ? x + LAUNCHER_SIZE / 2 - panelWidth : x - LAUNCHER_SIZE / 2, width - panelWidth - 8)
+  )
   const resize = usePointerGesture<HTMLButtonElement>(
     (dx) => {
       resizeTo.current = clampPanelWidth(resizeFrom.current + (right ? -dx : dx), width)

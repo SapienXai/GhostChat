@@ -167,7 +167,6 @@
   --gc-own: #ece3fb;
   --gc-own-border: #d7c7ef;
   --gc-focus: #7255b5;
-  --gc-unread: #b6602f;
   --gc-radius: 16px;
   --gc-fast: 150ms;
 }
@@ -186,7 +185,6 @@
   --gc-own: #3c2d53;
   --gc-own-border: #57416e;
   --gc-focus: #c4a9f5;
-  --gc-unread: #ffb66e;
 }
 .gc-page,
 .gc-widget,
@@ -220,32 +218,56 @@
 .gc-muted {
   color: var(--gc-muted);
 }
-.gc-primary,
-.gc-launcher {
+.gc-primary {
   background: var(--gc-accent);
   color: var(--gc-on-accent);
   transition:
     transform var(--gc-fast) ease,
     filter var(--gc-fast) ease;
 }
-.gc-primary:hover,
-.gc-launcher:hover {
+.gc-primary:hover {
   background: var(--gc-accent);
   color: var(--gc-on-accent);
   filter: brightness(0.92);
 }
-.gc-primary:active,
-.gc-launcher:active {
+.gc-primary:active {
   transform: scale(0.97);
 }
-.gc-launcher {
-  display: grid;
-  place-items: center;
-  box-shadow: 0 5px 13px -5px rgb(38 15 63 / 55%);
+.gc-launcher::after {
+  position: absolute;
+  inset: -1px;
+  z-index: 10;
+  border-radius: 50%;
+  pointer-events: none;
+  content: '';
+  background: conic-gradient(
+    #ff0040 0%,
+    #ff7a00 12.5%,
+    #ffe600 25%,
+    #28ff7a 37.5%,
+    #00d4ff 50%,
+    #2f6bff 62.5%,
+    #9b4dff 75%,
+    #ff2fd6 87.5%,
+    #ff0040 100%
+  );
 }
-.gc-unread {
-  background: var(--gc-unread);
-  border: 2px solid var(--gc-surface);
+.gc-launcher-ping {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .gc-launcher[data-animated='true']::after {
+    animation: gc-launcher-spin 2s linear infinite;
+  }
+  .gc-launcher[data-animated='true'] .gc-launcher-ping {
+    visibility: visible;
+    animation: var(--animate-ping);
+  }
+}
+@keyframes gc-launcher-spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 .gc-rail-button {
   min-width: 0;
@@ -305,12 +327,10 @@
   background: var(--gc-selected);
 }
 @media (prefers-reduced-motion: reduce) {
-  .gc-launcher,
   .gc-primary,
   .gc-rail-button {
     transition: none;
   }
-  .gc-launcher:active,
   .gc-primary:active {
     transform: none;
   }

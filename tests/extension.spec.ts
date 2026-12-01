@@ -3917,3 +3917,61 @@ test('launcher and panel geometry survive pointer, keyboard and viewport changes
     await profile.close()
   }
 })
+
+test('original round launcher plays its video and respects animation controls', async () => {
+  const profile = await openProfile('launcher-motion', { hasTouch: true })
+  const page = profile.page
+  try {
+    await page.setViewportSize({ width: 320, height: 590 })
+    await page.goto('https://launcher-motion.ghostchat-test.example/')
+    const launcher = page.locator('[data-ghostchat-launcher]')
+    const video = launcher.locator('video')
+    await expect(launcher).toHaveAttribute('data-animated', 'true')
+    await expect(video).toHaveAttribute('src', /\/ghostchat_transparent\.webm$/)
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0)
+    const ring = () => launcher.evaluate((element) => getComputedStyle(element, '::after').animationName)
+    await expect.poll(ring).toBe('gc-launcher-spin')
+    expect(
+      await launcher.evaluate((element) => Number.parseFloat(getComputedStyle(element).borderTopLeftRadius))
+    ).toBeGreaterThanOrEqual(28)
+
+    await launcher.press('Shift+F10')
+    await page.getByRole('button', { name: 'Pause animation' }).click()
+    await expect(launcher).toHaveAttribute('data-animated', 'false')
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)
+    await expect.poll(ring).toBe('none')
+
+    await launcher.press('Shift+F10')
+    await page.getByRole('button', { name: 'Resume animation' }).click()
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(false)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)
+    await expect.poll(ring).toBe('none')
+
+    const start = (await launcher.boundingBox())!
+    const x = Math.round(start.x + start.width / 2)
+    const y = Math.round(start.y + start.height / 2)
+    const cdp = await profile.context.newCDPSession(page)
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 90, y: y - 60 }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } finally {
+      await cdp.detach()
+    }
+    await expect.poll(async () => (await launcher.boundingBox())!.x).toBeCloseTo(start.x - 90, 0)
+    await expect(launcher).toHaveAttribute('aria-expanded', 'false')
+    await page.reload()
+    await expect.poll(async () => (await launcher.boundingBox())?.x).toBeCloseTo(start.x - 90, 0)
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)
+    await launcher.tap()
+    await expect(launcher).toHaveAttribute('aria-expanded', 'true')
+    await expect(video).toBeVisible()
+    const button = (await launcher.boundingBox())!
+    const panel = (await page.getByRole('region', { name: 'GhostChat panel' }).boundingBox())!
+    expect(panel.y + panel.height).toBeLessThan(button.y)
+  } finally {
+    await profile.close()
+  }
+})

@@ -1,3 +1,5 @@
+export const LAUNCHER_SIZE = 56
+
 export function clampLauncher(x: number, y: number, width: number, height: number) {
   return {
     x: Math.max(34, Math.min(x, width - 34)),

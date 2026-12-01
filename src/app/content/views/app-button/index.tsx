@@ -1,5 +1,7 @@
-import { type FC, useEffect, useRef, useState } from 'react'
-import { GhostIcon, MonitorIcon, MoonIcon, SettingsIcon, SunIcon, XIcon } from 'lucide-react'
+import { type FC, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { MonitorIcon, MoonIcon, PauseIcon, PlayIcon, SettingsIcon, SunIcon } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { browser } from '#imports'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
 import { Button } from '@/components/ui/button'
 import AppStatusDomain from '@/domain/AppStatus'
@@ -10,7 +12,18 @@ import { usePointerGesture } from '@/hooks/usePointerGesture'
 import useWindowResize from '@/hooks/useWindowResize'
 import useTriggerAway from '@/hooks/useTriggerAway'
 import { cn } from '@/utils'
-import { clampLauncher } from '@/utils/widgetGeometry'
+import { clampLauncher, LAUNCHER_SIZE } from '@/utils/widgetGeometry'
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+const subscribeToMotion = (update: () => void) => {
+  reducedMotion.addEventListener('change', update)
+  document.addEventListener('visibilitychange', update)
+  return () => {
+    reducedMotion.removeEventListener('change', update)
+    document.removeEventListener('visibilitychange', update)
+  }
+}
+const automaticMotion = () => !reducedMotion.matches && document.visibilityState === 'visible'
 
 const AppButton: FC = () => {
   const send = useRemeshSend()
@@ -23,6 +36,17 @@ const AppButton: FC = () => {
   const { width, height } = useWindowResize()
   const position = clampLauncher(saved.x, saved.y, width, height)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [animationPaused, setAnimationPaused] = useState(false)
+  const motionAllowed = useSyncExternalStore(subscribeToMotion, automaticMotion)
+  const animating = motionAllowed && !animationPaused
+  const video = useRef<HTMLVideoElement>(null)
+  const [videoUrl] = useState(() => browser.runtime.getURL('/ghostchat_transparent.webm'))
+  useEffect(() => {
+    const element = video.current
+    if (!element) return
+    if (animating) void element.play().catch(() => {})
+    else element.pause()
+  }, [animating])
   const { setRef: appMenuRef } = useTriggerAway(['click'], () => setMenuOpen(false))
   const button = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
@@ -153,6 +177,20 @@ const AppButton: FC = () => {
               {label}
             </Button>
           ))}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="justify-start px-2 text-xs"
+            onClick={() => {
+              setAnimationPaused((previous) => !previous)
+              setMenuOpen(false)
+              button.current?.focus()
+            }}
+          >
+            {animationPaused ? <PlayIcon aria-hidden="true" /> : <PauseIcon aria-hidden="true" />}
+            {animationPaused ? 'Resume animation' : 'Pause animation'}
+          </Button>
           <Button variant="ghost" size="sm" className="justify-start px-2 text-xs" onClick={openOptions}>
             <SettingsIcon aria-hidden="true" /> Open settings
           </Button>
@@ -161,6 +199,8 @@ const AppButton: FC = () => {
       <Button
         ref={button}
         data-ghostchat-launcher
+        data-animated={animating}
+        style={{ width: LAUNCHER_SIZE, height: LAUNCHER_SIZE }}
         aria-label={open ? 'Close GhostChat' : 'Open GhostChat'}
         aria-expanded={open}
         title={hasUnreadQuery ? 'GhostChat · unread messages' : 'GhostChat'}
@@ -202,14 +242,41 @@ const AppButton: FC = () => {
             move(...step)
           }
         }}
-        className="gc-launcher relative size-11 touch-none rounded-[15px] p-0 active:cursor-grabbing"
+        className="gc-launcher relative z-20 touch-none overflow-visible rounded-full p-0 text-xs shadow-lg shadow-slate-500/50 active:cursor-grabbing"
       >
-        {open ? (
-          <XIcon className="size-5" aria-hidden="true" />
-        ) : (
-          <GhostIcon className="size-[23px]" aria-hidden="true" />
-        )}
-        {hasUnreadQuery && <span className="gc-unread absolute -right-0.5 -top-0.5 size-3 rounded-full" />}
+        <AnimatePresence>
+          {hasUnreadQuery && (
+            <motion.div
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: animating ? 0.1 : 0 }}
+              className="absolute -right-2 -top-2 z-30 flex size-7 items-center justify-center"
+            >
+              <span className="gc-launcher-ping absolute inline-flex size-full rounded-full bg-lime-300 opacity-80" />
+              <motion.span
+                animate={{ scale: animating ? [1, 1.18, 1] : 1 }}
+                transition={animating ? { duration: 1.05, repeat: Infinity, ease: 'easeInOut' } : { duration: 0 }}
+                className="relative inline-flex size-4 rounded-full bg-lime-400 shadow-[0_0_12px_rgba(132,204,22,0.95)]"
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <div className="relative z-15 h-full w-full rounded-full p-0.5">
+          <video
+            ref={video}
+            src={videoUrl}
+            autoPlay={animating}
+            loop
+            muted
+            playsInline
+            preload="auto"
+            draggable={false}
+            aria-hidden="true"
+            className="pointer-events-none h-full w-full select-none rounded-full object-cover"
+          />
+        </div>
       </Button>
     </div>
   )

@@ -1,6 +1,6 @@
 # GhostChat design system
 
-GhostChat uses a restrained violet accent over ink-toned neutrals. Website, Global, Nearby and Settings share color, shape, text and control conventions. The launcher’s static Ghost icon carries the accent with a compact unread dot.
+GhostChat uses a restrained violet accent over ink-toned neutrals. Website, Global, Nearby and Settings share color, shape, text and control conventions. The launcher retains GhostChat’s original round silhouette, animated ghost video, rainbow ring and lime unread effect from `8a20839`. These are fixed brand assets.
 
 ## Surfaces and color
 
@@ -22,7 +22,7 @@ The CSS variables and shared component rules live in `src/assets/styles/tailwind
 - Use labeled Website and Global tabs for explicit scope changes. Discover is part of the same tab strip. Nearby opens or focuses an extension-owned tab. Narrow widgets prioritize the destination labels. Tabs support arrow keys, Home and End.
 - The launcher handles mouse, touch and pen through pointer capture. Alt plus the arrow keys moves it. The panel presents a horizontal resize handle where the viewport has room. The handle also supports arrow keys. Position and preferred width survive reload. A narrower viewport clamps the visible panel without saving over the preferred geometry.
 - The existing grouped timeline and virtualization remain in place. Date changes separate groups. Explicit room switches remember the visible anchor for the current widget session. New arrivals stay below the reading position and appear in the Latest messages control. Drafts stay keyed to their originating scope.
-- New messages receive a short opacity transition, panel open and close animate transform and opacity, and routine controls use 150ms transitions. Reduced motion removes these transitions. The closed launcher has no video or repeating animation.
+- New messages receive a short opacity transition, panel open and close animate transform and opacity, and routine controls use 150ms transitions. Reduced motion removes these transitions. The launcher plays its packaged video and rotates the ring as a composited transform when the tab is visible. Users can pause the animation from the launcher menu. Reduced motion shows the original ghost and ring without continuous motion.
 - Nearby has one-time location, country and city filters, favorites and recent manual selections. Favorites and recents stay in extension-local storage. The nickname is explicit and scoped to the Nearby page. The transcript clears on leaving. Nearby publication means acceptance by the public network. Website and Global receipts are peer-verified.
 - Settings groups Profile, Appearance, Chat & notifications, Privacy, Advanced and About. The existing room-specific consent and advanced Private Network remain available.
 

@@ -77,6 +77,10 @@ export class RoomTransport<T extends Packet> {
     return this.peer.id
   }
 
+  get hasConfirmedPeers() {
+    return this.identities.size > 0
+  }
+
   joinRoom = () => {
     if (this.requested) return
     this.requested = true

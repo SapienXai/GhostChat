@@ -3641,7 +3641,9 @@ test('live rooms with disjoint relay sets keep undelivered messages local', asyn
     const [a, b] = profiles
     const value = 'synthetic no overlap ' + crypto.randomUUID()
     await sendText(a!.page, value)
-    await expect(a!.page.locator('[data-message-id]').filter({ hasText: value }).getByText('Local only')).toBeVisible()
+    await expect(a!.page.locator('[data-message-id]').filter({ hasText: value }).getByText('Local only')).toBeVisible({
+      timeout: 12_000
+    })
     await expect(b!.page.locator('[data-message-id]').filter({ hasText: value })).toHaveCount(0)
     await expect(a!.page.getByText('Connected', { exact: true })).toHaveCount(0)
     await expect(b!.page.getByText('Connected', { exact: true })).toHaveCount(0)

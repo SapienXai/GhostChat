@@ -1,0 +1,9 @@
+# GhostChat 0.10.0 hardening
+
+The mixed Firefox Global timeout recorded in the previous candidate was intermittent. A new one-Mac run of the unmodified 73f2829 ZIP completed both ways. The original two-device failure and the source of the historical Firefox timeout remain unconfirmed.
+
+Two independently reproducible loss mechanisms were present in the relay state machine. A valid encrypted text could reach a recipient before its separately published discovery lease and be dropped. A send made before the peer list arrived went through the direct-only lane. The worker now holds a bounded batch of authenticated legacy envelopes for a short discovery window. Upgraded packets can supply a verified in-room advertisement inside their encrypted content. Initial sends can wait briefly for discovery. A direct ACK that arrives before channel proof stays scoped to that pending send and can clear exactly its matching recipient after the proof. Relay ACKs require the selected author and random token even when a discovery lease has expired. The user-facing acknowledgement still refers to the destination extension accepting the packet. It carries no read or persistence guarantee.
+
+Incoming message deduplication scopes the raw ID to the sender. A verified direct identity binding reconciles the relay and direct paths. A brief bounded queue permits a pending proof to resolve before displaying colliding cross-transport copies. Two distinct authors with the same raw ID get separate visible records. The candidate retains the eight-peer relay ceiling and the existing direct room limits. Rate-limited relay sends use a bounded jittered publish pause.
+
+Local evidence is under `.output/hardening/`. Physical devices, hardware sleep/wake, ISP changes, and the original field incident remain unconfirmed. Production release and update metadata stay at 0.8.0.

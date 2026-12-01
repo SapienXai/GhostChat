@@ -93,7 +93,13 @@ export type RoomText = Extract<RoomPayload, { type: 'text' }>
 type DeliveredText = RoomText & { token: string }
 type Payload = DeliveredText | Extract<RoomPayload, { type: 'receipt' }>
 
-export function wrapRoomPacket(payload: Payload, key: Uint8Array, recipient: string, topic: string) {
+export function wrapRoomPacket(
+  payload: Payload,
+  key: Uint8Array,
+  recipient: string,
+  topic: string,
+  membership?: Event
+) {
   const rumor = createRumor(
     {
       kind: 14,
@@ -102,14 +108,20 @@ export function wrapRoomPacket(payload: Payload, key: Uint8Array, recipient: str
         ['t', topic],
         ['t', ROOM_PROTOCOL]
       ],
-      content: JSON.stringify(payload)
+      content: JSON.stringify(membership ? { ...payload, membership } : payload)
     },
     key
   )
   return createWrap(createSeal(rumor, key, recipient), recipient)
 }
 
-export function readRoomPacket(event: Event, key: Uint8Array, recipient: string, topic: string, joinedAt: number) {
+export function readRoomPacket(
+  event: Event,
+  key: Uint8Array,
+  recipient: string,
+  topic: string,
+  joinedAt: number
+): { author: string; payload: Payload; membership?: Event } | undefined {
   try {
     if (
       event.kind !== 1059 ||
@@ -137,8 +149,10 @@ export function readRoomPacket(event: Event, key: Uint8Array, recipient: string,
     if (value.type === 'receipt')
       return { author: rumor.pubkey, payload: { type: 'receipt', id: value.id, token: value.token } as Payload }
     if (value.type === 'text' && validBody(value.body) && typeof value.name === 'string' && value.name.length <= 60) {
+      const membership = discover(value.membership, topic) === rumor.pubkey ? (value.membership as Event) : undefined
       return {
         author: rumor.pubkey,
+        ...(membership ? { membership } : {}),
         payload: {
           type: 'text',
           id: value.id,

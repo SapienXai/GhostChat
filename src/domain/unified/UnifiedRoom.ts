@@ -38,7 +38,8 @@ export class UnifiedRoom<T extends Packet> {
   private readonly challenges = new Map<string, { nonce: string; timer: ReturnType<typeof setTimeout> }>()
   private readonly lastChallenge = new Map<string, number>()
   private readonly pending = new Set<string>()
-  private readonly seen = new Set<string>()
+  private readonly seen = new Map<string, { id: string; uid?: string; rtc?: string; key?: string }[]>()
+  private readonly waiting = new Map<string, ReturnType<typeof setTimeout>>()
   private rtcStatus: RoomStatus = 'offline'
 
   constructor(
@@ -69,9 +70,11 @@ export class UnifiedRoom<T extends Packet> {
         this.rtcPeers.add(message.peerId)
         this.challenge(message.peerId)
       }
-      if ((message.type !== 'Text' && message.type !== 'GlobalText') || !this.port || this.mark(message.id)) {
-        this.events.emit('message', message)
-      }
+      if (message.type !== 'Text' && message.type !== 'GlobalText') this.events.emit('message', message)
+      else
+        this.incoming(message.id, { uid: message.userId, rtc: message.peerId }, (id) =>
+          this.events.emit('message', id === message.id ? message : { ...message, id })
+        )
     })
     direct.onDelivery((result) => this.events.emit('delivery', result))
     direct.onDirectReceipt((id, peer) => {
@@ -87,6 +90,7 @@ export class UnifiedRoom<T extends Packet> {
   setRelayRoom = (id?: RoomId) => {
     if (id === this.current) return
     this.clear()
+    this.seen.clear()
     this.attempts = 0
     this.current = id
     if (id) this.open(id)
@@ -98,7 +102,7 @@ export class UnifiedRoom<T extends Packet> {
       !allowRelay ||
       !confirm ||
       target ||
-      !this.peers.size ||
+      !this.portReady ||
       (message.type !== 'Text' && message.type !== 'GlobalText') ||
       !validBody(body)
     ) {
@@ -111,13 +115,14 @@ export class UnifiedRoom<T extends Packet> {
         id: message.id,
         body,
         name: message.username,
-        avatar: relayAvatar(message.userAvatar)
+        avatar: relayAvatar(message.userAvatar),
+        direct: this.direct.hasConfirmedPeers
       })
     ) {
       return this.direct.sendMessage(message, target, confirm)
     }
     this.pending.add(message.id)
-    this.mark(message.id)
+    this.deliverMessage(message.id, { uid: message.userId, rtc: this.direct.peerId }, () => {})
     this.direct.sendMessage(message, undefined, true, true)
     return 'sending'
   }
@@ -186,7 +191,8 @@ export class UnifiedRoom<T extends Packet> {
     for (const rtc of this.challenges.keys()) this.cancelChallenge(rtc)
     this.rtcBindings.clear()
     this.lastChallenge.clear()
-    this.seen.clear()
+    for (const timer of this.waiting.values()) clearTimeout(timer)
+    this.waiting.clear()
     for (const id of this.pending) this.events.emit('delivery', { id, state: 'unconfirmed' })
     this.pending.clear()
     this.events.emit('status', this.status)
@@ -248,11 +254,46 @@ export class UnifiedRoom<T extends Packet> {
       this.events.emit('message', this.project({ id: nanoid(), key, name: peer.name, avatar: peer.avatar }))
   }
 
-  private mark(id: string) {
-    if (this.seen.has(id)) return false
-    this.seen.add(id)
-    if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value!)
-    return true
+  private incoming(id: string, author: { uid?: string; rtc?: string; key?: string }, deliver: (id: string) => void) {
+    const matches = this.seen.get(id)
+    const mayBeUnbound = author.key
+      ? matches?.some((item) => item.rtc && this.challenges.has(item.rtc))
+      : author.rtc && this.challenges.has(author.rtc) && matches?.some((item) => item.key)
+    if (mayBeUnbound && this.waiting.size < 16) {
+      const key = id + ':' + (author.key ?? author.rtc)
+      if (!this.waiting.has(key))
+        this.waiting.set(
+          key,
+          setTimeout(() => {
+            this.waiting.delete(key)
+            this.deliverMessage(id, author, deliver)
+          }, 2800)
+        )
+    } else this.deliverMessage(id, author, deliver)
+  }
+
+  private deliverMessage(
+    id: string,
+    author: { uid?: string; rtc?: string; key?: string },
+    deliver: (id: string) => void
+  ) {
+    const previous = this.seen.get(id) ?? []
+    const key = author.key ?? [...this.rtcBindings].find(([, rtc]) => rtc === author.rtc)?.[0]
+    if (
+      previous.some(
+        (item) =>
+          (item.uid && item.uid === author.uid) ||
+          (item.rtc && item.rtc === author.rtc) ||
+          (key && (item.key === key || (item.rtc && this.rtcBindings.get(key) === item.rtc)))
+      )
+    )
+      return
+    if (previous.length >= 8) return
+    const visibleId = previous.length ? nanoid() : id
+    previous.push({ ...author, key, id: visibleId })
+    this.seen.set(id, previous)
+    if (this.seen.size > 512) this.seen.delete(this.seen.keys().next().value!)
+    deliver(visibleId)
   }
 
   private receive(data: RelayOutput) {
@@ -286,15 +327,18 @@ export class UnifiedRoom<T extends Packet> {
       if (this.rtcPeers.has(data.peer)) this.direct.sendControl(data, data.peer)
     } else if (data.type === 'text') {
       const peer = this.peers.get(data.key)
-      if (!peer || !this.mark(data.id)) return
+      if (!peer) return
       if (peer.name !== data.name || peer.avatar !== data.avatar) {
         peer.name = data.name
         peer.avatar = data.avatar
         this.announce(data.key, peer)
       }
-      this.events.emit('message', this.project(data))
+      this.incoming(data.id, { key: data.key }, (id) => this.events.emit('message', this.project({ ...data, id })))
     } else if (data.type === 'delivery' && this.pending.delete(data.id)) {
-      this.events.emit('delivery', { id: data.id, state: data.delivered ? 'acknowledged' : 'unconfirmed' })
+      this.events.emit('delivery', {
+        id: data.id,
+        state: data.delivered ? 'acknowledged' : data.local ? 'local' : 'unconfirmed'
+      })
     }
   }
 }

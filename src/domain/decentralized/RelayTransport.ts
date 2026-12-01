@@ -16,6 +16,7 @@ export class RelayTransport {
   private ready = false
   private rateStarted = 0
   private frames = 0
+  private pausedUntil = 0
   private readonly subscriptions = new Map<string, Subscription>()
   private readonly published = new Set<string>()
 
@@ -44,7 +45,7 @@ export class RelayTransport {
 
   publish(event: Event) {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN || this.published.has(event.id)) return
-    if (this.socket.bufferedAmount > 64 * 1024) return
+    if (this.socket.bufferedAmount > 64 * 1024 || Date.now() < this.pausedUntil) return
     this.socket.send(JSON.stringify(['EVENT', event]))
     this.published.add(event.id)
     if (this.published.size > 512) this.published.delete(this.published.values().next().value!)
@@ -105,7 +106,7 @@ export class RelayTransport {
       try {
         const frame = JSON.parse(data)
         if (!Array.isArray(frame)) return
-        const [kind, id, value] = frame
+        const [kind, id, value, detail] = frame
         const subscription = this.subscriptions.get(id)
         if (kind === 'EOSE' && subscription) {
           clearTimeout(this.deadline)
@@ -114,8 +115,12 @@ export class RelayTransport {
           this.status('subscribed')
         } else if (kind === 'EVENT' && subscription) {
           subscription.receive(value)
-        } else if (kind === 'OK' && value === true && this.published.has(id)) {
-          this.accepted(id)
+        } else if (kind === 'OK' && this.published.has(id)) {
+          if (value === true) this.accepted(id)
+          else if (value === false && typeof detail === 'string' && detail.startsWith('rate-limited:')) {
+            this.published.delete(id)
+            this.pausedUntil = Date.now() + 3500 + Math.random() * 1500
+          }
         } else if (kind === 'CLOSED' && subscription) {
           this.failed(socket)
         }

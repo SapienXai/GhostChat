@@ -6,7 +6,7 @@ export const consentKey = (room: RoomId) => 'ghostchat.relay-consent.v1:' + room
 
 export type RelayInput =
   | { type: 'join'; room: RoomId; rtc: string }
-  | { type: 'send'; id: string; body: string; name: string; avatar: string }
+  | { type: 'send'; id: string; body: string; name: string; avatar: string; direct?: boolean }
   | { type: 'attest'; peer: string; nonce: string }
   | { type: 'verify'; peer: string; nonce: string; proof: Event }
   | { type: 'receipt'; peer: string; id: string }
@@ -15,7 +15,7 @@ export type RelayInput =
 export type RelayOutput =
   | { type: 'peers'; keys: string[] }
   | { type: 'text'; key: string; id: string; body: string; name: string; avatar: string }
-  | { type: 'delivery'; id: string; delivered: boolean }
+  | { type: 'delivery'; id: string; delivered: boolean; local?: boolean }
   | { type: 'proof'; peer: string; nonce: string; proof: Event }
   | { type: 'bound'; peer: string; key: string }
 

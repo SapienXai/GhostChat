@@ -164,7 +164,7 @@ export default function Header({ onConnectionSettings }: { onConnectionSettings?
             <span
               role="status"
               className={cn(subtext, 'inline-flex items-center gap-1.5 whitespace-nowrap')}
-              title={state === 'peer-ready' ? 'A peer-to-peer chat connection is available' : undefined}
+              title={state === 'peer-ready' ? 'At least one other participant is reachable' : undefined}
             >
               <span
                 aria-hidden="true"

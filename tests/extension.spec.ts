@@ -1,6 +1,6 @@
 import { test, expect, chromium } from '@playwright/test'
 import type { Browser } from 'wxt/browser'
-import type { BrowserContext, CDPSession, Locator, Page } from '@playwright/test'
+import type { BrowserContext, CDPSession, Frame, Locator, Page } from '@playwright/test'
 import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
@@ -3800,39 +3800,118 @@ test('unified relay room stays connected with a shared connection budget', async
   }
 })
 
+async function openNearbyFrame(page: Page) {
+  await page.getByRole('tab', { name: 'Nearby', exact: true }).click()
+  await expect(page.getByRole('tab', { name: 'Nearby', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const url = /^(?:chrome|moz)-extension:\/\/[^/]+\/nearby-widget\.html#widget=/
+  await expect.poll(() => page.frame({ url }) !== null).toBe(true)
+  const frame = page.frame({ url })!
+  await expect(frame.getByRole('heading', { name: 'Nearby', exact: true })).toBeVisible()
+  return frame
+}
+
+async function chooseNearbyPlace(frame: Frame, place: string, query = place.split(',')[0]!) {
+  await frame.getByRole('searchbox', { name: 'Find a place' }).fill(query)
+  await frame.getByRole('button', { name: place, exact: true }).click()
+  await expect(frame.getByRole('heading', { name: place })).toBeFocused()
+}
+
 test('Nearby manual selection requires consent and stays separate from Website chat', async () => {
-  test.skip(baseline, 'Older package does not have Nearby')
+  test.skip(baseline, 'Older package does not have inline Nearby')
   const user = await openProfile('nearby-privacy')
-  const settings = user.context.pages()[0]!
   try {
-    await settings.getByRole('link', { name: 'Nearby', exact: true }).click()
-    const join = settings.getByRole('button', { name: 'Join Nearby' })
-    await expect(settings.getByRole('heading', { name: 'Nearby' })).toBeVisible()
-    await expect(settings.getByRole('log', { name: 'Nearby messages' })).toHaveCount(0)
+    const { page, context, options } = user
+    await page.setViewportSize({ width: 390, height: 740 })
+    await openWidget(page, 'room-a')
+    await page.locator('ghost-chat textarea').fill('Draft in Website only')
+    const tabCount = context.pages().length
+    const nearby = await openNearbyFrame(page)
+    expect(context.pages()).toHaveLength(tabCount)
+    await expect(nearby.getByRole('log', { name: 'Nearby messages' })).toHaveCount(0)
+    const evidence = process.env.GHOSTCHAT_NEARBY_EVIDENCE
+    if (evidence) {
+      await mkdir(evidence, { recursive: true })
+      await page
+        .getByRole('region', { name: 'GhostChat panel' })
+        .screenshot({ path: join(evidence, 'nearby-search-390.png') })
+    }
     const permission = () =>
-      settings.evaluate(async () => {
+      options.evaluate(async () => {
         const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
         return chrome.permissions.contains({ permissions: ['geolocation'] })
       })
     expect(await permission()).toBe(false)
-    await settings.getByRole('combobox', { name: 'Choose a city' }).selectOption({ label: 'Istanbul, Türkiye' })
-    await expect(join).toBeDisabled()
-    await settings.getByRole('checkbox', { name: 'I understand that joining shares', exact: false }).check()
-    await expect(join).toBeEnabled()
+    for (const query of ['İstanbul', 'Turkey']) {
+      await nearby.getByRole('searchbox', { name: 'Find a place' }).fill(query)
+      await expect(nearby.getByRole('button', { name: 'Istanbul, Türkiye' })).toBeVisible()
+    }
+    await chooseNearbyPlace(nearby, 'Istanbul, Türkiye')
+    const joinButton = nearby.getByRole('button', { name: 'Join Nearby' })
+    const consent = nearby.getByRole('checkbox', { name: /I understand that joining shares/ })
+    await expect(joinButton).toBeDisabled()
+    await nearby.getByText('Wide region', { exact: true }).click()
+    await expect(nearby.getByRole('radio', { name: 'Wide region' })).toBeChecked()
+    await consent.check()
+    await expect(joinButton).toBeEnabled()
     expect(await permission()).toBe(false)
-    await settings.getByRole('checkbox', { name: 'I understand that joining shares', exact: false }).uncheck()
-    await expect(join).toBeDisabled()
-    await openWidget(user.page, 'room-a')
-    const tabCount = user.context.pages().length
-    await user.page.getByRole('button', { name: 'Nearby', exact: true }).click()
-    const nearby = settings
-    expect(user.context.pages()).toHaveLength(tabCount)
-    await expect.poll(() => nearby.evaluate(() => document.visibilityState)).toBe('visible')
-    await expect(nearby.getByRole('heading', { name: 'Nearby' })).toBeVisible()
-    await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
-    await expect(scopeControl(user.page).locator).toBeVisible()
+    if (evidence) {
+      await page
+        .getByRole('region', { name: 'GhostChat panel' })
+        .screenshot({ path: join(evidence, 'nearby-consent-390.png') })
+    }
+    await page.setViewportSize({ width: 320, height: 590 })
+    await page.getByRole('button', { name: 'Close GhostChat' }).press('Shift+F10')
+    await page.getByRole('button', { name: 'Use dark theme' }).click()
+    await expect(page.getByRole('region', { name: 'GhostChat panel' })).toHaveCSS('color-scheme', 'dark')
+    await expect(nearby.locator('main')).toHaveCSS('color-scheme', 'dark')
+    await expect(joinButton).toBeInViewport({ ratio: 1 })
+    expect(await nearby.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    if (evidence) {
+      await page
+        .getByRole('region', { name: 'GhostChat panel' })
+        .screenshot({ path: join(evidence, 'nearby-dark-320.png') })
+    }
+    await consent.uncheck()
+    await expect(joinButton).toBeDisabled()
+    expect(
+      await page.evaluate(() => document.querySelector('ghost-chat')?.shadowRoot?.querySelector('iframe') ?? null)
+    ).toBeNull()
+
+    // A page can load the public shell, but only extension-created frames can mount the UI.
+    const untrustedUrl = new URL('/nearby-widget.html#widget=00000000-0000-0000-0000-000000000000', options.url()).href
+    await page.evaluate((src) => {
+      const frame = document.createElement('iframe')
+      frame.src = src
+      document.body.append(frame)
+    }, untrustedUrl)
+    await expect.poll(() => page.frame({ url: untrustedUrl }) !== null).toBe(true)
+    const unauthorized = page.frame({ url: untrustedUrl })!.locator('#root')
+    await expect(unauthorized).toHaveAttribute('data-access', 'denied')
+    await expect(unauthorized).toBeEmpty()
+
+    await page.getByRole('tab', { name: 'Website' }).click()
+    await expect(page.locator('ghost-chat textarea')).toHaveValue('Draft in Website only')
+    await expect.poll(() => nearby.isDetached()).toBe(true)
   } finally {
     await user.close()
+  }
+})
+
+test('Nearby handles sites with restrictive frame policies', async () => {
+  test.skip(baseline, 'Older package does not have inline Nearby')
+  const profile = await openProfile('nearby-restrictive-frame')
+  try {
+    await profile.context.route('https://nearby-strict.ghostchat-test.example/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        headers: { 'Content-Security-Policy': "frame-src 'none'" },
+        body: '<!doctype html><title>Restricted frames</title><body>Nearby frame policy</body>'
+      })
+    )
+    await openWidget(profile.page, 'nearby-strict')
+    await openNearbyFrame(profile.page)
+  } finally {
+    await profile.close()
   }
 })
 
@@ -3841,16 +3920,17 @@ test('exact Nearby candidate exchanges public messages on real relays', async ()
   test.setTimeout(75_000)
   const first = await openProfile('nearby-first')
   const second = await openProfile('nearby-second')
-  const [pageA, pageB] = [first.context.pages()[0]!, second.context.pages()[0]!]
-  async function joinNearby(page: Page) {
-    await page.getByRole('link', { name: 'Nearby', exact: true }).click()
-    await page.getByRole('combobox', { name: 'Choose a city' }).selectOption({ label: 'Longyearbyen, Norway' })
-    await page.getByRole('checkbox').check()
-    await page.getByRole('button', { name: 'Join Nearby' }).click()
-    await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 20_000 })
+  async function joinNearby(page: Page, hostname: string) {
+    await openWidget(page, hostname)
+    const frame = await openNearbyFrame(page)
+    await chooseNearbyPlace(frame, 'Longyearbyen, Norway')
+    await frame.getByRole('checkbox').check()
+    await frame.getByRole('button', { name: 'Join Nearby' }).click()
+    await expect(frame.getByText('Connected', { exact: true })).toBeVisible({ timeout: 20_000 })
+    return frame
   }
   try {
-    await Promise.all([joinNearby(pageA), joinNearby(pageB)])
+    const [pageA, pageB] = await Promise.all([joinNearby(first.page, 'nearby-a'), joinNearby(second.page, 'nearby-b')])
     for (const [sender, recipient] of [
       [pageA, pageB],
       [pageB, pageA]
@@ -3862,7 +3942,14 @@ test('exact Nearby candidate exchanges public messages on real relays', async ()
         recipient.getByRole('log', { name: 'Nearby messages' }).getByText(nonce, { exact: true })
       ).toHaveCount(1, { timeout: 20_000 })
       const message = sender.getByText(nonce, { exact: true }).locator('xpath=ancestor::*[@data-message-id]/..')
-      await expect(message.getByText('Published', { exact: true })).toBeVisible()
+      await expect(message.getByText('Accepted by a public server', { exact: true })).toBeVisible()
+    }
+    const evidence = process.env.GHOSTCHAT_NEARBY_EVIDENCE
+    if (evidence) {
+      await mkdir(evidence, { recursive: true })
+      await second.page
+        .getByRole('region', { name: 'GhostChat panel' })
+        .screenshot({ path: join(evidence, 'nearby-live.png') })
     }
     await pageB.getByRole('button', { name: 'Actions for message from Guest' }).click()
     await pageB.getByRole('menuitem', { name: 'Block identity' }).click()
@@ -3918,7 +4005,7 @@ test('launcher and panel geometry survive pointer, keyboard and viewport changes
   }
 })
 
-test('original round launcher plays its video and respects animation controls', async () => {
+test('original round launcher preserves animation and its menu inherits widget typography', async () => {
   const profile = await openProfile('launcher-motion', { hasTouch: true })
   const page = profile.page
   try {
@@ -3935,15 +4022,22 @@ test('original round launcher plays its video and respects animation controls', 
       await launcher.evaluate((element) => Number.parseFloat(getComputedStyle(element).borderTopLeftRadius))
     ).toBeGreaterThanOrEqual(28)
 
+    await page.evaluate(() => {
+      document.body.style.fontFamily = 'Times New Roman'
+    })
     await launcher.press('Shift+F10')
-    await page.getByRole('button', { name: 'Pause animation' }).click()
-    await expect(launcher).toHaveAttribute('data-animated', 'false')
-    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)
-    await expect.poll(ring).toBe('none')
-
-    await launcher.press('Shift+F10')
-    await page.getByRole('button', { name: 'Resume animation' }).click()
-    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(false)
+    const menu = page.getByRole('group', { name: 'GhostChat launcher options' })
+    const menuItem = menu.getByRole('button', { name: 'Use light theme' })
+    await expect(menuItem).toBeVisible()
+    await expect(menu.getByRole('button', { name: /(?:Pause|Resume) animation/ })).toHaveCount(0)
+    expect(await menuItem.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/sans-serif/)
+    await menuItem.press('Escape')
+    await launcher.click()
+    await page.getByRole('button', { name: 'Site signals' }).click()
+    const signals = page.getByRole('heading', { name: 'Site signals for this page' })
+    expect(await signals.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/sans-serif/)
+    await page.keyboard.press('Escape')
+    await launcher.click()
 
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)

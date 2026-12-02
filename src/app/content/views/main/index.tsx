@@ -24,14 +24,14 @@ import type { RoomScope } from '@/domain/externs/ChatRoom'
 import { ENABLE_GHOST_TOWN_CTA } from '@/constants/config'
 import { GLOBAL_LOBBY_ROOM_ID, createDomainRoomId, exactRoomHostname } from '@/utils/roomRouting'
 import seedDomains from '@/data/seedDomains.json'
-import { EVENT } from '@/constants/event'
-import { messenger } from '@/messenger'
+import NearbyPanel from './nearby-panel'
 
-export type MainTab = 'chat' | 'discover'
+export type MainTab = 'chat' | 'discover' | 'nearby'
 type DiscoverFilter = 'rooms' | 'trending' | 'new-rising'
 const tabs = [
   { value: 'local', label: 'Website', Icon: Globe2Icon },
   { value: 'global', label: 'Global', Icon: EarthIcon },
+  { value: 'nearby', label: 'Nearby', Icon: MapPinIcon },
   { value: 'discover', label: 'Discover', Icon: CompassIcon }
 ] as const
 type Destination = (typeof tabs)[number]['value']
@@ -226,17 +226,20 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
   const listRef = useRef<MessageListHandle>(null)
   const timelinePositions = useRef(new Map<string, TimelinePosition>())
   const timelineKey = roomScope === 'global' ? 'global' : activeLocalRoomId
-  const selectedDestination = activeTab === 'discover' ? 'discover' : roomScope
+  const selectedDestination = activeTab === 'chat' ? roomScope : activeTab
   const selectDestination = (destination: Destination) => {
     if (activeTab === 'chat' && destination !== roomScope) listRef.current?.rememberPosition()
-    if (destination === 'discover') {
-      onTabChange('discover')
+    if (destination === 'discover' || destination === 'nearby') {
+      onTabChange(destination)
     } else {
       handleScopeChange(destination)
       onTabChange('chat')
     }
   }
-  const openNearby = () => void messenger.sendMessage(EVENT.NEARBY_OPEN, undefined).catch(() => {})
+  const openNearby = () => {
+    selectDestination('nearby')
+    getRootNode().querySelector<HTMLButtonElement>('#ghostchat-tab-nearby')?.focus()
+  }
   const messageIndices = useMemo(() => new Map(messageList.map((message, index) => [message.id, index])), [messageList])
   const handleReplyNavigate = (messageId: string) => {
     const index = messageIndices.get(messageId)
@@ -384,7 +387,7 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
         aria-label="GhostChat destinations"
         className="gc-toolbar flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5"
       >
-        <div role="tablist" aria-label="GhostChat" className="grid min-w-0 flex-1 grid-cols-3 gap-0.5">
+        <div role="tablist" aria-label="GhostChat" className="grid min-w-0 flex-1 grid-cols-4 gap-0.5">
           {tabs.map(({ value, label, Icon }) => (
             <Button
               key={value}
@@ -393,7 +396,9 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
               type="button"
               role="tab"
               aria-selected={selectedDestination === value}
-              aria-controls={value === 'discover' ? 'ghostchat-view-discover' : 'ghostchat-view-chat'}
+              aria-controls={
+                value === 'local' || value === 'global' ? 'ghostchat-view-chat' : `ghostchat-view-${value}`
+              }
               tabIndex={selectedDestination === value ? 0 : -1}
               variant="ghost"
               className="gc-rail-button h-8 justify-center gap-1 rounded-lg px-1 text-[11px] font-semibold has-[>svg]:px-1"
@@ -405,17 +410,6 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
             </Button>
           ))}
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          title="Open Nearby in a GhostChat tab"
-          className="gc-rail-button h-8 shrink-0 gap-1 rounded-lg px-1.5 text-[11px] font-semibold has-[>svg]:px-1.5"
-          onClick={(event) => {
-            if (event.nativeEvent.isTrusted) openNearby()
-          }}
-        >
-          <MapPinIcon className="size-3.5" aria-hidden="true" /> Nearby
-        </Button>
       </nav>
       <section
         id="ghostchat-view-chat"
@@ -463,6 +457,15 @@ const Main: FC<MainProps> = ({ activeTab, onTabChange, children, historyStatus, 
           <DeliveryAnnouncements key={`receipt:${timelineKey}`} messages={messageList} userId={userInfo?.id} />
         )}
         {children}
+      </section>
+      <section
+        id="ghostchat-view-nearby"
+        role="tabpanel"
+        aria-labelledby="ghostchat-tab-nearby"
+        hidden={activeTab !== 'nearby'}
+        className={cn('min-h-0 flex-1 flex-col', activeTab === 'nearby' && 'flex')}
+      >
+        {activeTab === 'nearby' && <NearbyPanel />}
       </section>
       <section
         id="ghostchat-view-discover"

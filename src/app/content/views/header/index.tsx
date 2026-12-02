@@ -53,7 +53,13 @@ function SimulatedGroup({ label, characters }: { label: string; characters: Simu
   )
 }
 
-export default function Header({ onConnectionSettings }: { onConnectionSettings?: () => void }) {
+export default function Header({
+  onConnectionSettings,
+  nearby = false
+}: {
+  onConnectionSettings?: () => void
+  nearby?: boolean
+}) {
   const site = getSiteInfo()
   const web3 = detectWeb3Context()
   const local = useRemeshDomain(ChatRoomDomain())
@@ -66,7 +72,13 @@ export default function Header({ onConnectionSettings }: { onConnectionSettings?
   const scope = useRemeshQuery(local.query.RoomScopeQuery())
   const localRoom = parseRoomId(useRemeshQuery(local.query.ActiveLocalRoomIdQuery()))
   const isGlobal = scope === 'global'
-  const roomName = isGlobal ? 'Global lobby' : localRoom?.type === 'domain' ? localRoom.hostname : site.hostname
+  const roomName = nearby
+    ? site.hostname
+    : isGlobal
+      ? 'Global lobby'
+      : localRoom?.type === 'domain'
+        ? localRoom.hostname
+        : site.hostname
   const state = isGlobal ? globalConnection : localConnection
   const users = isGlobal ? globalUsers : localUsers
   const status = {
@@ -116,7 +128,7 @@ export default function Header({ onConnectionSettings }: { onConnectionSettings?
     <header className="gc-toolbar shrink-0 border-b px-3 py-2.5">
       <div className="flex min-w-0 items-center gap-1">
         <Avatar className="gc-icon-tile mr-1.5 size-9 shrink-0 rounded-[11px]">
-          {!isGlobal && <AvatarImage src={site.icon} alt="" />}
+          {(!isGlobal || nearby) && <AvatarImage src={site.icon} alt="" />}
           <AvatarFallback className="rounded-lg bg-transparent">
             <Globe2Icon className="size-4" aria-hidden="true" />
           </AvatarFallback>
@@ -160,60 +172,64 @@ export default function Header({ onConnectionSettings }: { onConnectionSettings?
               )}
             </PopoverContent>
           </Popover>
-          <div className="flex flex-wrap items-center gap-x-1">
-            <span
-              role="status"
-              className={cn(subtext, 'inline-flex items-center gap-1.5 whitespace-nowrap')}
-              title={state === 'peer-ready' ? 'At least one other participant is reachable' : undefined}
-            >
+          {nearby ? (
+            <p className={cn(subtext, 'leading-6')}>Current site</p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-1">
               <span
-                aria-hidden="true"
-                className={cn(
-                  'size-1.5 rounded-full',
-                  state === 'peer-ready' ? 'bg-emerald-600' : state === 'failed' ? 'bg-rose-600' : 'bg-slate-400'
-                )}
-              />
-              {status}
-            </span>
-            <span aria-hidden="true" className={subtext}>
-              ·
-            </span>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" className={cn(subtext, 'h-6 rounded-md px-1 font-medium')}>
-                  {countLabel}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent aria-label="Room presence" align="start" className={cn(panelStyle, 'w-64 space-y-3')}>
-                <section>
-                  <h2 className="text-sm font-semibold">
-                    Humans <span className={subtext}>{users.length}</span>
-                  </h2>
-                  <p className={cn(subtext, 'mb-1')}>Includes you when you’re in the room.</p>
-                  <ul>
-                    {users.map((user) => (
-                      <li key={user.userId} className="flex min-w-0 items-center gap-2 py-1 text-xs">
-                        <Avatar className="size-5 shrink-0">
-                          <AvatarImage src={user.userAvatar} alt="" />
-                          <AvatarFallback>{user.username.at(0)}</AvatarFallback>
-                        </Avatar>
-                        <span className="min-w-0 truncate">{user.username}</span>
-                        {!isGlobal && awayUsers.some((away) => away.userId === user.userId) && (
-                          <span className={subtext}>(Away)</span>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-                {ENABLE_SIMULATED_PRESENCE && (
-                  <>
-                    <SimulatedGroup label="Simulated bots" characters={presence.botsOnline} />
-                    <SimulatedGroup label="Simulated AI" characters={presence.aiOnline} />
-                  </>
-                )}
-              </PopoverContent>
-            </Popover>
-          </div>
+                role="status"
+                className={cn(subtext, 'inline-flex items-center gap-1.5 whitespace-nowrap')}
+                title={state === 'peer-ready' ? 'At least one other participant is reachable' : undefined}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 rounded-full',
+                    state === 'peer-ready' ? 'bg-emerald-600' : state === 'failed' ? 'bg-rose-600' : 'bg-slate-400'
+                  )}
+                />
+                {status}
+              </span>
+              <span aria-hidden="true" className={subtext}>
+                ·
+              </span>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button type="button" variant="ghost" className={cn(subtext, 'h-6 rounded-md px-1 font-medium')}>
+                    {countLabel}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent aria-label="Room presence" align="start" className={cn(panelStyle, 'w-64 space-y-3')}>
+                  <section>
+                    <h2 className="text-sm font-semibold">
+                      Humans <span className={subtext}>{users.length}</span>
+                    </h2>
+                    <p className={cn(subtext, 'mb-1')}>Includes you when you’re in the room.</p>
+                    <ul>
+                      {users.map((user) => (
+                        <li key={user.userId} className="flex min-w-0 items-center gap-2 py-1 text-xs">
+                          <Avatar className="size-5 shrink-0">
+                            <AvatarImage src={user.userAvatar} alt="" />
+                            <AvatarFallback>{user.username.at(0)}</AvatarFallback>
+                          </Avatar>
+                          <span className="min-w-0 truncate">{user.username}</span>
+                          {!isGlobal && awayUsers.some((away) => away.userId === user.userId) && (
+                            <span className={subtext}>(Away)</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                  {ENABLE_SIMULATED_PRESENCE && (
+                    <>
+                      <SimulatedGroup label="Simulated bots" characters={presence.botsOnline} />
+                      <SimulatedGroup label="Simulated AI" characters={presence.aiOnline} />
+                    </>
+                  )}
+                </PopoverContent>
+              </Popover>
+            </div>
+          )}
         </div>
         <div className="flex shrink-0 items-center">
           <Popover>

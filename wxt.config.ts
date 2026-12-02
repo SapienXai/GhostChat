@@ -31,7 +31,7 @@ export default defineConfig({
       homepage_url: homepage,
       web_accessible_resources: [
         {
-          resources: ['ghostchat_transparent.webm', 'logo.png', 'inject-wallet-detect.js'],
+          resources: ['ghostchat_transparent.webm', 'logo.png', 'inject-wallet-detect.js', 'nearby-widget.html'],
           matches: ['https://*/*']
         }
       ],

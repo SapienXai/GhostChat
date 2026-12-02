@@ -40,6 +40,7 @@ async function openFirefox(label) {
   await context.route(`https://${hostname}/**`, (route) =>
     route.fulfill({
       contentType: 'text/html',
+      headers: { 'Content-Security-Policy': "frame-src 'none'" },
       body: '<!doctype html><title>Firefox certification fixture</title><body>Firefox distribution test</body>'
     })
   )
@@ -56,6 +57,17 @@ async function openFirefox(label) {
   await expect(joinButton).toHaveCount(0)
   await expect(fixture.page.getByRole('button', { name: 'Site signals' })).toBeVisible()
   await expect(fixture.page.getByRole('tab', { name: 'Website', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const nearby = fixture.page.getByRole('tab', { name: 'Nearby', exact: true })
+  await nearby.click()
+  const widgetUrl = /^moz-extension:\/\/[^/]+\/nearby-widget\.html#widget=/
+  await expect.poll(() => fixture.page.frame({ url: widgetUrl }) !== null).toBe(true)
+  const frame = fixture.page.frame({ url: widgetUrl })
+  await expect(frame.getByRole('heading', { name: 'Nearby', exact: true })).toBeVisible()
+  await frame.getByRole('searchbox', { name: 'Find a place' }).fill('Istanbul')
+  await frame.getByRole('button', { name: 'Istanbul, Türkiye' }).click()
+  await expect(frame.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+  await fixture.page.getByRole('tab', { name: 'Website', exact: true }).click()
+  await expect.poll(() => frame.isDetached()).toBe(true)
   return fixture
 }
 
@@ -71,7 +83,9 @@ async function exchange(sender, receiver, body) {
 
 try {
   const a = await openFirefox('a')
-  console.log(`Firefox ${a.context.browser()?.version() ?? ''}: GhostChat ${version} ZIP installed and opened`)
+  console.log(
+    `Firefox ${a.context.browser()?.version() ?? ''}: GhostChat ${version} ZIP installed, inline Nearby and consent verified`
+  )
   if (messaging) {
     const b = await openFirefox('b')
     await expect(a.page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 25_000 })

@@ -1,5 +1,5 @@
 import { type FC, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { MonitorIcon, MoonIcon, PauseIcon, PlayIcon, SettingsIcon, SunIcon } from 'lucide-react'
+import { MonitorIcon, MoonIcon, SettingsIcon, SunIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { browser } from '#imports'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
@@ -36,9 +36,7 @@ const AppButton: FC = () => {
   const { width, height } = useWindowResize()
   const position = clampLauncher(saved.x, saved.y, width, height)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [animationPaused, setAnimationPaused] = useState(false)
-  const motionAllowed = useSyncExternalStore(subscribeToMotion, automaticMotion)
-  const animating = motionAllowed && !animationPaused
+  const animating = useSyncExternalStore(subscribeToMotion, automaticMotion)
   const video = useRef<HTMLVideoElement>(null)
   const [videoUrl] = useState(() => browser.runtime.getURL('/ghostchat_transparent.webm'))
   useEffect(() => {
@@ -177,20 +175,6 @@ const AppButton: FC = () => {
               {label}
             </Button>
           ))}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="justify-start px-2 text-xs"
-            onClick={() => {
-              setAnimationPaused((previous) => !previous)
-              setMenuOpen(false)
-              button.current?.focus()
-            }}
-          >
-            {animationPaused ? <PlayIcon aria-hidden="true" /> : <PauseIcon aria-hidden="true" />}
-            {animationPaused ? 'Resume animation' : 'Pause animation'}
-          </Button>
           <Button variant="ghost" size="sm" className="justify-start px-2 text-xs" onClick={openOptions}>
             <SettingsIcon aria-hidden="true" /> Open settings
           </Button>

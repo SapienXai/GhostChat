@@ -1,5 +1,13 @@
 import { browser, type Browser } from 'wxt/browser'
-import { BanIcon, CornerDownLeftIcon, MapPinIcon, VolumeXIcon } from 'lucide-react'
+import {
+  ArrowLeftIcon,
+  BanIcon,
+  CornerDownLeftIcon,
+  MapPinIcon,
+  MessageCircleIcon,
+  StarIcon,
+  VolumeXIcon
+} from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import MessageInput from '../content/components/message-input'
@@ -8,7 +16,15 @@ import { composerFrame, composerSend } from '../content/components/composer-styl
 import { Button } from '@/components/ui/button'
 import { MessageType } from '@/domain/protocol/messageType'
 import { MAX_TEXT } from '@/domain/nearby/adapter'
-import { blockedKey, NEARBY_PORT, type NearbyMessage, type NearbyOutput } from '@/domain/nearby/channel'
+import {
+  blockedKey,
+  NEARBY_FRAME_READY,
+  NEARBY_PORT,
+  type NearbyMessage,
+  type NearbyOutput
+} from '@/domain/nearby/channel'
+import { EVENT } from '@/constants/event'
+import { messenger } from '@/messenger'
 import { regionAt, scales } from '@/domain/nearby/region'
 import { USER_INFO_STORAGE_KEY } from '@/constants/config'
 import type { UserInfo } from '@/domain/UserInfo'
@@ -34,7 +50,7 @@ function blockList(value: unknown): string[] {
     : []
 }
 
-function Nearby() {
+function Nearby({ frameToken }: { frameToken?: string }) {
   const [mode, setMode] = useState<UserInfo['themeMode']>('system')
   const theme = useExtensionTheme(mode)
   const [place, setPlace] = useState<Place>()
@@ -57,10 +73,23 @@ function Nearby() {
   const logRef = useRef<HTMLDivElement>(null)
   const roomHeading = useRef<HTMLHeadingElement>(null)
   const joinHeading = useRef<HTMLHeadingElement>(null)
+  const previousArea = useRef(false)
 
   const area = location ?? (place && regionAt(place[2], place[3]))
+  const placeName = place ? placeLabel(place) : 'Around your location'
   const scope = scales.find((item) => item.length === scale)?.label ?? ''
   const visible = messages.filter((item) => !muted.includes(item.author) && !blocked.includes(item.author))
+
+  useEffect(() => {
+    // Moderation menus portal into the extension document body.
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+  }, [theme])
+
+  useEffect(() => {
+    const hasArea = !!area
+    if (!room && previousArea.current !== hasArea) joinHeading.current?.focus()
+    previousArea.current = hasArea
+  }, [area, room])
 
   useEffect(() => {
     let live = true
@@ -148,7 +177,7 @@ function Nearby() {
         )
         retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempts++) + Math.random() * 400)
       })
-      current.postMessage({ type: 'join', region: room!.region })
+      current.postMessage({ type: 'join', region: room!.region, frameToken })
     }
     connect()
     const ping = setInterval(() => portRef.current?.postMessage({ type: 'ping' }), 24_000)
@@ -160,7 +189,7 @@ function Nearby() {
       clearTimeout(retry)
       clearInterval(ping)
     }
-  }, [room])
+  }, [room, frameToken])
 
   async function locate() {
     setLocating(true)
@@ -185,16 +214,28 @@ function Nearby() {
     }
   }
 
-  function leave() {
+  function leave(keepLocation = false) {
     setRoom(undefined)
     setStatus(initialStatus)
     setAgreed(false)
-    setLocation(undefined)
+    if (!keepLocation) setLocation(undefined)
     setMessages([])
     setDraft('')
     setSubmitting(false)
     setError('')
+    setLastAction(undefined)
     requestAnimationFrame(() => joinHeading.current?.focus())
+  }
+
+  function changePlace() {
+    leave()
+    setPlace(undefined)
+    setLocation(undefined)
+  }
+
+  function widenArea() {
+    leave(true)
+    setScale(scale === 5 ? 4 : 2)
   }
 
   function publish() {
@@ -252,7 +293,7 @@ function Nearby() {
     setRoom({
       region: area.slice(0, scale),
       manual: !location,
-      label: place ? placeLabel(place) : 'Around your location'
+      label: placeName
     })
   }
 
@@ -267,41 +308,42 @@ function Nearby() {
   }
 
   return (
-    <div className={theme}>
-      <main className="gc-page min-h-dvh px-2.5 py-4 font-sans sm:px-8 sm:py-10">
-        <section className="gc-surface mx-auto flex w-full max-w-[680px] flex-col rounded-2xl border">
-          <header className="gc-toolbar flex items-center gap-3 rounded-t-2xl border-b px-4 py-3 sm:px-5">
-            <span className="gc-icon-tile grid size-10 shrink-0 place-items-center rounded-xl">
-              <MapPinIcon className="size-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0 flex-1">
-              {room ? (
-                <h1 className="truncate text-lg font-semibold tracking-tight" ref={roomHeading} tabIndex={-1}>
+    <div className={cn(theme, 'font-sans')}>
+      <main className={cn('gc-page', frameToken ? 'h-dvh' : 'min-h-dvh px-2.5 py-4 sm:px-8 sm:py-10')}>
+        <section
+          className={cn(
+            'gc-surface mx-auto flex w-full flex-col',
+            frameToken ? 'h-full' : 'max-w-[680px] rounded-2xl border'
+          )}
+        >
+          {room && (
+            <header className="gc-toolbar flex shrink-0 items-center gap-2.5 border-b px-3 py-2.5">
+              <span className="gc-icon-tile grid size-9 shrink-0 place-items-center rounded-xl">
+                <MapPinIcon className="size-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-sm font-semibold tracking-tight" ref={roomHeading} tabIndex={-1}>
                   {room.label}
                 </h1>
-              ) : (
-                <h1 className="text-lg font-semibold tracking-tight" ref={joinHeading} tabIndex={-1}>
-                  Nearby
-                </h1>
-              )}
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                GhostChat · {room ? scope : 'Public regional chat'}
-              </p>
-            </div>
-            {room ? (
-              <Button type="button" size="sm" variant="outline" onClick={leave}>
+                <div className="gc-muted flex flex-wrap items-center gap-x-1.5 text-[11px]">
+                  <span>{scope}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Public chat</span>
+                </div>
+              </div>
+              <Button type="button" size="sm" variant="ghost" className="gc-rail-button" onClick={() => leave()}>
                 Leave
               </Button>
-            ) : (
-              <a href="options.html" className="gc-muted text-xs font-medium underline-offset-4 hover:underline">
-                Settings
-              </a>
-            )}
-          </header>
+            </header>
+          )}
           {room ? (
             <>
               <div className="gc-toolbar gc-muted flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2 text-xs">
-                <span role="status" className="flex items-center gap-1.5">
+                <span
+                  role="status"
+                  className="flex items-center gap-1.5"
+                  title={status.connected ? 'Connected to public chat servers' : undefined}
+                >
                   <span
                     className={cn('size-1.5 rounded-full bg-slate-400', status.connected > 0 && 'bg-emerald-500')}
                     aria-hidden="true"
@@ -315,18 +357,50 @@ function Nearby() {
                         : 'Looking for a connection'}
                 </span>
                 <span title="Observed signing keys. A key does not verify a person or location.">
-                  {status.observed} {status.observed === 1 ? 'recent identity' : 'recent identities'}
+                  {status.observed
+                    ? `${status.observed} recent ${status.observed === 1 ? 'identity' : 'identities'}`
+                    : status.connected > 0
+                      ? 'No recent activity'
+                      : ''}
                 </span>
               </div>
               <div
                 role="log"
                 aria-label="Nearby messages"
-                className="min-h-44 flex-1 overscroll-contain overflow-y-auto bg-[var(--gc-canvas)] px-3 py-4 sm:min-h-72"
-                style={{ maxHeight: '60dvh' }}
+                className={cn(
+                  'flex min-h-0 flex-1 flex-col gap-2 overscroll-contain overflow-y-auto bg-[var(--gc-canvas)] px-3 py-3',
+                  !frameToken && 'min-h-56 max-h-[60dvh] sm:min-h-72'
+                )}
                 ref={logRef}
               >
-                {!visible.length && (
-                  <p className="px-1 text-sm text-slate-600 dark:text-slate-300">No new public messages here yet.</p>
+                {!visible.some((message) => !message.own) && (
+                  <div className="flex w-full flex-col items-start gap-1.5 rounded-xl px-2 py-3">
+                    <span className="gc-icon-tile grid size-8 place-items-center rounded-lg">
+                      <MessageCircleIcon className="size-4" aria-hidden="true" />
+                    </span>
+                    <p className="text-sm font-semibold">
+                      {status.connected
+                        ? 'It’s quiet in this area'
+                        : status.offline
+                          ? 'You’re offline'
+                          : 'Checking this area'}
+                    </p>
+                    <p className="gc-muted text-xs leading-relaxed">
+                      {status.connected
+                        ? 'No new messages from other participants in this area. Nearby shows live activity since you joined.'
+                        : 'New messages appear when Nearby connects.'}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {scale > 2 && (
+                        <Button type="button" variant="ghost" size="sm" className="gc-rail-button" onClick={widenArea}>
+                          Widen area
+                        </Button>
+                      )}
+                      <Button type="button" variant="ghost" size="sm" className="gc-rail-button" onClick={changePlace}>
+                        Change place
+                      </Button>
+                    </div>
+                  </div>
                 )}
                 {visible.map((message, index) => (
                   <div key={message.id}>
@@ -354,14 +428,14 @@ function Nearby() {
                     />
                     {message.publication && (
                       <p className="mt-1 px-3 text-right text-[11px] text-slate-600 dark:text-slate-300" role="status">
-                        {message.publication}
+                        {message.publication === 'Published' ? 'Accepted by a public server' : message.publication}
                       </p>
                     )}
                   </div>
                 ))}
               </div>
               <form
-                className="gc-toolbar rounded-b-2xl border-t px-3 py-2"
+                className={cn('gc-toolbar shrink-0 border-t px-3 py-2', !frameToken && 'rounded-b-2xl')}
                 onSubmit={(event) => {
                   event.preventDefault()
                   if (event.nativeEvent.isTrusted) publish()
@@ -406,68 +480,119 @@ function Nearby() {
               </form>
             </>
           ) : (
-            <form className="space-y-4 p-4 sm:p-5" onSubmit={join}>
-              <p className="gc-muted text-sm leading-relaxed">
-                Join a public regional conversation with GhostChat and compatible BitChat users.
-              </p>
-              <RegionPicker
-                place={place}
-                preferences={preferences}
-                onFavorite={toggleFavorite}
-                onPlace={(value) => {
-                  setPlace(value)
-                  setLocation(undefined)
-                  setError('')
-                }}
-                onLocate={() => void locate()}
-                locating={locating}
-                usingLocation={!!location}
-              />
-              <div className="grid min-w-0 grid-cols-2 gap-2.5">
-                <label className="grid min-w-0 gap-1 text-xs font-semibold">
-                  Area size
-                  <select
-                    className={nearbyField}
-                    value={scale}
-                    onChange={(event) => setScale(Number(event.target.value))}
-                  >
-                    {scales.map((item) => (
-                      <option key={item.length} value={item.length}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="grid min-w-0 gap-1 text-xs font-semibold">
-                  Regional nickname <span className="sr-only">optional</span>
-                  <input
-                    className={nearbyField}
-                    value={nickname}
-                    onChange={(event) => setNickname(event.target.value)}
-                    maxLength={32}
-                    placeholder="Guest"
-                  />
-                </label>
-              </div>
-              <p className="gc-muted text-xs leading-relaxed">
-                Areas are map grid cells. Choose the same place and area size to meet in BitChat.
-              </p>
-              <label className="gc-muted flex cursor-pointer items-start gap-2 rounded-xl bg-[var(--gc-canvas)] p-3 text-sm">
-                <input
-                  type="checkbox"
-                  checked={agreed}
-                  className="mt-1"
-                  onChange={(event) => setAgreed(event.target.checked)}
-                />
-                <span>
-                  I understand that joining shares my selected area and IP with public servers. Posts and activity are
-                  public and may be stored. Anyone can join any area.
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5 sm:px-5">
+              <div className="mb-3 flex items-start gap-2.5">
+                <span className="gc-icon-tile grid size-10 shrink-0 place-items-center rounded-xl">
+                  <MapPinIcon className="size-[18px]" aria-hidden="true" />
                 </span>
-              </label>
-              <Button type="submit" className="gc-primary h-10" disabled={!area || !agreed || locating}>
+                <div className="min-w-0">
+                  <h1 className="text-lg font-semibold leading-tight tracking-tight" ref={joinHeading} tabIndex={-1}>
+                    {area ? placeName : 'Nearby'}
+                  </h1>
+                  <p className="gc-muted mt-0.5 text-xs leading-relaxed">
+                    {area ? 'Choose an area for public chat.' : 'Find public chats by city or region.'}
+                  </p>
+                </div>
+              </div>
+              {!area ? (
+                <RegionPicker
+                  preferences={preferences}
+                  onPlace={(value) => {
+                    setPlace(value)
+                    setLocation(undefined)
+                    setError('')
+                  }}
+                  onLocate={() => void locate()}
+                  locating={locating}
+                />
+              ) : (
+                <form id="nearby-join" className="flex flex-col gap-2.5" onSubmit={join}>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button type="button" size="sm" variant="ghost" className="gc-rail-button" onClick={changePlace}>
+                      <ArrowLeftIcon className="size-3.5" aria-hidden="true" /> Change place
+                    </Button>
+                    {place && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="gc-rail-button"
+                        aria-label="Favorite region"
+                        aria-pressed={preferences.favorites.includes(placeLabel(place))}
+                        onClick={() => toggleFavorite(place)}
+                      >
+                        <StarIcon
+                          aria-hidden="true"
+                          className={preferences.favorites.includes(placeLabel(place)) ? 'fill-current' : undefined}
+                        />
+                        Save place
+                      </Button>
+                    )}
+                  </div>
+                  <fieldset className="min-w-0">
+                    <legend className="mb-1.5 text-xs font-semibold">Area size</legend>
+                    <div className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--gc-line)] bg-[var(--gc-canvas)] p-1">
+                      {scales.map((item) => (
+                        <label key={item.length} className="min-w-0 cursor-pointer">
+                          <input
+                            type="radio"
+                            name="nearby-scale"
+                            className="peer sr-only"
+                            checked={scale === item.length}
+                            onChange={() => setScale(item.length)}
+                          />
+                          <span className="gc-rail-button flex min-h-8 items-center justify-center rounded-lg px-1 text-center text-[11px] font-semibold peer-checked:bg-[var(--gc-selected)] peer-checked:text-[var(--gc-accent)] peer-focus-visible:outline-2 peer-focus-visible:outline-[var(--gc-focus)]">
+                            {item.label}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <p className="gc-muted mt-1.5 text-[11px] leading-relaxed">
+                      Choose the same place and area size as the people you want to meet.
+                    </p>
+                  </fieldset>
+                  <details className="text-xs">
+                    <summary className="gc-muted w-fit cursor-pointer rounded-sm font-medium">
+                      Add a nickname (optional)
+                    </summary>
+                    <label className="mt-2 grid gap-1 font-semibold">
+                      Regional nickname
+                      <input
+                        className={nearbyField}
+                        value={nickname}
+                        onChange={(event) => setNickname(event.target.value)}
+                        maxLength={32}
+                        placeholder="Guest"
+                      />
+                    </label>
+                  </details>
+                  <label className="gc-muted flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--gc-line)] p-2.5 text-xs leading-relaxed">
+                    <input
+                      type="checkbox"
+                      checked={agreed}
+                      className="mt-0.5 size-4 shrink-0 accent-[var(--gc-accent)]"
+                      onChange={(event) => setAgreed(event.target.checked)}
+                    />
+                    <span>
+                      I understand that joining shares my area and IP with public servers. Anyone can join. Public posts
+                      and activity may be kept.
+                    </span>
+                  </label>
+                </form>
+              )}
+            </div>
+          )}
+          {!room && area && (
+            <div className={cn('gc-toolbar shrink-0 border-t px-3.5 py-2.5 sm:px-5', !frameToken && 'rounded-b-2xl')}>
+              <Button
+                form="nearby-join"
+                type="submit"
+                className="gc-primary h-10 w-full"
+                disabled={!agreed || locating}
+              >
                 Join Nearby
               </Button>
-            </form>
+            </div>
           )}
           {lastAction && (
             <p className="flex items-center gap-2 px-4 pb-2 text-xs text-slate-600 dark:text-slate-300" role="status">
@@ -493,4 +618,19 @@ function Nearby() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<Nearby />)
+async function mount() {
+  const root = document.getElementById('root')!
+  if (window.top === window) {
+    if (window.location.pathname === '/nearby.html') createRoot(root).render(<Nearby />)
+    return
+  }
+  const frameToken = new URLSearchParams(window.location.hash.slice(1)).get('widget')
+  if (!frameToken || !(await messenger.sendMessage(EVENT.NEARBY_FRAME_AUTH, frameToken).catch(() => false))) {
+    root.dataset.access = 'denied'
+    return
+  }
+  createRoot(root).render(<Nearby frameToken={frameToken} />)
+  // The parent receives readiness only. Room, position and identity stay in extension contexts.
+  window.parent.postMessage(NEARBY_FRAME_READY, '*')
+}
+void mount()

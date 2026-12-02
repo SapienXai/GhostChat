@@ -41,20 +41,6 @@ export default defineBackground({
       if (sender.id === browser.runtime.id) await browser.runtime.openOptionsPage()
     })
 
-    messenger.onMessage(EVENT.NEARBY_OPEN, async ({ sender }) => {
-      if (
-        sender.id !== browser.runtime.id ||
-        sender.frameId !== 0 ||
-        sender.tab?.id === undefined ||
-        !parseWebUrl(sender.url)
-      )
-        return
-      const url = browser.runtime.getURL('/nearby.html')
-      const nearby = (await browser.tabs.query({ currentWindow: true })).find((tab) => tab.url === url)
-      if (nearby?.id !== undefined) await browser.tabs.update(nearby.id, { active: true })
-      else await browser.tabs.create({ url })
-    })
-
     messenger.onMessage(EVENT.ROOM_FALLBACK_OPTIONS, async ({ data, sender }) => {
       const url = parseWebUrl(sender.url)
       if (sender.id !== browser.runtime.id || sender.frameId !== 0 || sender.tab?.id === undefined || !url) return

@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser'
-import { CrosshairIcon, SearchIcon, StarIcon } from 'lucide-react'
+import { ChevronRightIcon, CrosshairIcon, MapPinIcon, SearchIcon, StarIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cities } from '@/domain/nearby/region'
@@ -12,7 +12,13 @@ const starterPlaces: Place[] = cities.map(([name, latitude, longitude]) => {
   return [city!, country, latitude, longitude]
 })
 const storageKey = 'ghostchat.nearby.manual-places.v1'
-const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const normalize = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/ı/g, 'i')
+    .replace(/\bturkey\b/g, 'turkiye')
 export const nearbyField = 'gc-field h-10 w-full min-w-0 rounded-lg px-2.5 text-sm'
 
 export interface PlacePreferences {
@@ -36,36 +42,28 @@ export function savePlaces(value: PlacePreferences) {
 }
 
 export function RegionPicker({
-  place,
   preferences,
   onPlace,
-  onFavorite,
   onLocate,
-  locating,
-  usingLocation
+  locating
 }: {
-  place?: Place
   preferences: PlacePreferences
-  onPlace: (place?: Place) => void
-  onFavorite: (place: Place) => void
+  onPlace: (place: Place) => void
   onLocate: () => void
   locating: boolean
-  usingLocation: boolean
 }) {
   const [places, setPlaces] = useState(starterPlaces)
-  const [country, setCountry] = useState('')
   const [search, setSearch] = useState('')
-  const [showingFallback, setShowingFallback] = useState(false)
+  const terms = normalize(search.trim()).split(/\s+/).filter(Boolean)
 
   useEffect(() => {
     const controller = new AbortController()
     async function load() {
       try {
         const response = await fetch(browser.runtime.getURL('/nearby-places.json'), { signal: controller.signal })
-        if (!response.ok) throw new Error('Local cities unavailable')
-        setPlaces((await response.json()) as Place[])
+        if (response.ok) setPlaces((await response.json()) as Place[])
       } catch {
-        if (!controller.signal.aborted) setShowingFallback(true)
+        // The starter list also works when the bundled directory cannot be loaded.
       }
     }
     void load()
@@ -73,140 +71,91 @@ export function RegionPicker({
   }, [])
 
   const byLabel = useMemo(() => new Map(places.map((place) => [placeLabel(place), place])), [places])
-  const groups = useMemo(() => {
-    const countries = new Map<string, Place[]>()
-    const terms = normalize(search.trim()).split(/\s+/)
-    for (const item of places) {
-      if (country && item[1] !== country) continue
-      const label = normalize(placeLabel(item))
-      if (!terms.every((term) => label.includes(term))) continue
-      const group = countries.get(item[1]) ?? []
-      group.push(item)
-      countries.set(item[1], group)
-    }
-    if (place && !countries.get(place[1])?.some((item) => placeLabel(item) === placeLabel(place))) {
-      countries.set(place[1], [...(countries.get(place[1]) ?? []), place])
-    }
-    return [...countries]
-  }, [places, search, country, place])
-  const countries = useMemo(
-    () => [...new Set(places.map((place) => place[1]))].sort((a, b) => a.localeCompare(b)),
-    [places]
-  )
-  const selected = place ? placeLabel(place) : ''
-  const pinned = !!place && preferences.favorites.includes(selected)
   const shortcuts = [...new Set([...preferences.favorites, ...preferences.recent])]
     .map((label) => byLabel.get(label))
     .filter((item): item is Place => !!item)
+  const results = terms.length
+    ? places
+        .filter((place) => {
+          const label = normalize(placeLabel(place))
+          return terms.every((term) => label.includes(term))
+        })
+        .slice(0, 30)
+    : shortcuts.length
+      ? shortcuts
+      : starterPlaces.slice(0, 12)
+
   return (
-    <div className="space-y-3">
-      {shortcuts.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" aria-label="Saved and recent regions" role="group">
-          {shortcuts.map((item) => (
-            <Button
-              key={placeLabel(item)}
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={locating}
-              className="gc-rail-button h-7 rounded-lg border-[var(--gc-line)] px-2"
-              onClick={() => {
-                setCountry('')
-                setSearch('')
-                onPlace(item)
-              }}
-            >
-              {preferences.favorites.includes(placeLabel(item)) && <StarIcon className="size-3" aria-hidden="true" />}
-              {item[0]}
-            </Button>
-          ))}
+    <>
+      <div className="flex shrink-0 flex-col gap-1.5">
+        <label htmlFor="nearby-search" className="text-xs font-semibold">
+          Find a place
+        </label>
+        <div className="relative">
+          <SearchIcon className="gc-muted pointer-events-none absolute left-3 top-3 size-4" aria-hidden="true" />
+          <input
+            id="nearby-search"
+            type="search"
+            className={cn(nearbyField, 'pl-9')}
+            placeholder="Search city or country"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            autoComplete="off"
+          />
         </div>
-      )}
-      <div className="grid min-w-0 grid-cols-[1.1fr_1fr] gap-2.5">
-        <label className="grid min-w-0 gap-1 text-xs font-semibold">
-          Search cities
-          <span className="relative">
-            <SearchIcon className="gc-muted pointer-events-none absolute left-2.5 top-3 size-4" aria-hidden="true" />
-            <input
-              type="search"
-              className={cn(nearbyField, 'pl-8')}
-              placeholder="City or country"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.preventDefault()
-              }}
-            />
-          </span>
-        </label>
-        <label className="grid min-w-0 gap-1 text-xs font-semibold">
-          Country
-          <select className={nearbyField} value={country} onChange={(event) => setCountry(event.target.value)}>
-            <option value="">All countries</option>
-            {countries.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="flex items-end gap-2">
-        <label className="grid min-w-0 flex-1 gap-1 text-xs font-semibold">
-          Choose a city
-          <select
-            className={nearbyField}
-            value={selected}
-            disabled={locating}
-            onChange={(event) => onPlace(byLabel.get(event.target.value))}
-          >
-            <option value="">{usingLocation ? 'Using approximate location' : 'Select a city'}</option>
-            {groups.map(([name, list]) => (
-              <optgroup key={name} label={name}>
-                {list.map((item) => (
-                  <option key={placeLabel(item)} value={placeLabel(item)}>
-                    {placeLabel(item)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </label>
         <Button
           type="button"
-          variant="outline"
-          size="icon"
-          className="gc-rail-button h-10 w-10 rounded-lg border-[var(--gc-line)]"
-          disabled={!place || locating}
-          aria-label="Favorite region"
-          aria-pressed={pinned}
-          title={pinned ? 'Remove favorite' : 'Save favorite'}
-          onClick={() => {
-            if (place) onFavorite(place)
-          }}
+          size="sm"
+          variant="ghost"
+          className="gc-rail-button h-8 w-fit justify-start rounded-lg px-1.5"
+          disabled={locating}
+          onClick={onLocate}
         >
-          <StarIcon aria-hidden="true" className={pinned ? 'fill-current' : undefined} />
+          <CrosshairIcon className="size-4" aria-hidden="true" />
+          {locating ? 'Getting location…' : 'Use approximate location'}
         </Button>
       </div>
-      {!groups.length && (
-        <p role="status" className="gc-muted text-xs">
-          No matching cities. Try a different city or country.
-        </p>
-      )}
-      {showingFallback && (
-        <p role="status" className="gc-muted text-xs">
-          Showing the built-in city list.
-        </p>
-      )}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="gc-rail-button -ml-1 h-8 rounded-lg px-1.5"
-        disabled={locating}
-        onClick={onLocate}
+      <section
+        aria-label={terms.length ? 'Search results' : shortcuts.length ? 'Saved and recent places' : 'Suggested places'}
+        className="mt-3"
       >
-        <CrosshairIcon className="size-4" aria-hidden="true" />
-        {locating ? 'Getting location…' : 'Use approximate location'}
-      </Button>
-    </div>
+        <h2 className="gc-muted mb-1 text-xs font-semibold">
+          {terms.length ? 'Search results' : shortcuts.length ? 'Saved and recent' : 'Suggested places'}
+        </h2>
+        {results.length ? (
+          <ul className="divide-y divide-[var(--gc-line)]">
+            {results.map((item) => (
+              <li key={placeLabel(item)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="gc-rail-button h-auto min-h-11 w-full justify-start gap-2.5 px-2 py-1.5 text-left"
+                  aria-label={placeLabel(item)}
+                  disabled={locating}
+                  onClick={() => onPlace(item)}
+                >
+                  <span className="gc-icon-tile grid size-7 shrink-0 place-items-center rounded-lg">
+                    {preferences.favorites.includes(placeLabel(item)) ? (
+                      <StarIcon className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <MapPinIcon className="size-3.5" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-[13px] leading-tight font-semibold">{item[0]}</span>
+                    {item[1] !== item[0] && <span className="gc-muted truncate text-xs leading-tight">{item[1]}</span>}
+                  </span>
+                  <ChevronRightIcon className="gc-muted size-3.5" aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="gc-muted py-3 text-sm" role="status">
+            No places found. Try another city or country.
+          </p>
+        )}
+      </section>
+    </>
   )
 }

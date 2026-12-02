@@ -1,8 +1,9 @@
 export const NEARBY_PORT = 'ghostchat.nearby.v1'
+export const NEARBY_FRAME_READY = 'ghostchat.nearby.frame-ready'
 export const blockedKey = 'ghostchat.nearby.blocked.v1'
 
 export type NearbyInput =
-  | { type: 'join'; region: string }
+  | { type: 'join'; region: string; frameToken?: string }
   | { type: 'publish'; text: string; manual: boolean; name: string }
   | { type: 'ping' }
 

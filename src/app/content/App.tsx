@@ -139,7 +139,7 @@ export default function App() {
   useAwayDetection()
 
   return (
-    <div id="app" className={cn('contents', themeMode)}>
+    <div id="app" className={cn('contents font-sans', themeMode)}>
       {appStatusLoadIsFinished && (
         <>
           <AppMain>
@@ -148,8 +148,9 @@ export default function App() {
             ) : userInfoLoadFinished ? (
               <>
                 <Header
+                  nearby={activeTab === 'nearby'}
                   onConnectionSettings={
-                    connectionRoom
+                    activeTab !== 'nearby' && connectionRoom
                       ? () =>
                           setConnectionSettings((previous) =>
                             previous === connectionRoom ? undefined : connectionRoom
@@ -162,7 +163,7 @@ export default function App() {
                     key={connectionRoom}
                     room={connectionRoom}
                     active={appOpen && activeTab === 'chat' && userInfoSetFinished && messageListLoadFinished}
-                    show={connectionSettings === connectionRoom}
+                    show={activeTab !== 'nearby' && connectionSettings === connectionRoom}
                   />
                 )}
                 <Main

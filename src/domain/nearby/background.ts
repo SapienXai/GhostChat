@@ -7,6 +7,7 @@ import { displayName, MAX_TEXT, NEARBY_CHAT, NEARBY_PRESENCE, readNearby, signNe
 import { NEARBY_PORT, type NearbyInput, type NearbyOutput } from './channel'
 import { selectNearbyRelays, type RelayDirectory } from './directory'
 import { isRegion } from './region'
+import { installNearbyFrameAccess } from './frameAccess'
 
 type Port = Browser.runtime.Port
 type Pending = { event: Event; expires: number }
@@ -204,23 +205,13 @@ class NearbyRoom {
 }
 
 export function installNearby() {
+  const authorize = installNearbyFrameAccess()
   let room: NearbyRoom | undefined
   let waiting = false
   let directory: RelayDirectory | undefined
 
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== NEARBY_PORT) return
-    const sender = port.sender
-    if (
-      sender?.id !== browser.runtime.id ||
-      sender.url !== browser.runtime.getURL('/nearby.html') ||
-      sender.frameId !== 0 ||
-      sender.tab?.id === undefined
-    ) {
-      port.disconnect()
-      return
-    }
-
     let closed = false
     let joining = false
     let attached: NearbyRoom | undefined
@@ -238,6 +229,16 @@ export function installNearby() {
       if (attached && input.type === 'publish') attached.publish(port, input)
       if (joining || attached || input.type !== 'join' || !isRegion(input.region)) return
       joining = true
+      const allowed = await authorize(port.sender, input.frameToken).catch(() => false)
+      if (closed) return
+      if (!allowed) {
+        port.postMessage({
+          type: 'error',
+          text: 'Nearby access expired. Reopen the Nearby tab.',
+          terminal: true
+        } satisfies NearbyOutput)
+        return
+      }
       if (waiting || (room && (room.region !== input.region || room.ports.size >= 8))) {
         port.postMessage({
           type: 'error',

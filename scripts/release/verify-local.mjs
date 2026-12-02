@@ -43,6 +43,7 @@ for (const [browser, mv] of Object.entries({ chrome: 3, edge: 3, firefox: 2 })) 
     assert(paths.has(path))
     assert(!resources.includes(path))
   }
+  assert(paths.has('nearby-widget.html') && resources.includes('nearby-widget.html'))
   const background = mv === 3 ? [manifest.background.service_worker] : manifest.background.scripts
   if (mv === 3) assert.equal(manifest.background.service_worker, `background-${version}.js`)
   for (const path of [...background, ...manifest.content_scripts.flatMap((script) => script.js)])

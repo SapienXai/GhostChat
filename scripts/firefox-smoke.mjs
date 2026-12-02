@@ -57,6 +57,14 @@ async function openFirefox(label) {
   await expect(joinButton).toHaveCount(0)
   await expect(fixture.page.getByRole('button', { name: 'Site signals' })).toBeVisible()
   await expect(fixture.page.getByRole('tab', { name: 'Website', exact: true })).toHaveAttribute('aria-selected', 'true')
+  const panel = fixture.page.getByRole('region', { name: 'GhostChat panel' })
+  const heightHandle = panel.getByRole('button', { name: 'Resize GhostChat height' })
+  const height = (await panel.boundingBox()).height
+  await expect(heightHandle).toHaveAttribute('data-edge', 'top')
+  await heightHandle.press('ArrowDown')
+  await expect.poll(async () => (await panel.boundingBox()).height).toBeCloseTo(height - 16, 0)
+  await heightHandle.press('ArrowUp')
+  await expect.poll(async () => (await panel.boundingBox()).height).toBeCloseTo(height, 0)
   const nearby = fixture.page.getByRole('tab', { name: 'Nearby', exact: true })
   await nearby.click()
   const widgetUrl = /^moz-extension:\/\/[^/]+\/nearby-widget\.html#widget=/

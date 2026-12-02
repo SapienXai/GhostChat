@@ -4122,41 +4122,112 @@ test('exact Nearby candidate exchanges public messages on real relays', async ()
 })
 
 test('launcher and panel geometry survive pointer, keyboard and viewport changes', async () => {
-  const profile = await openProfile('geometry-reader', { reduceMotion: true })
+  const profile = await openProfile('geometry-reader', { reduceMotion: true, hasTouch: true })
+  const { page, context } = profile
   try {
-    await profile.page.setViewportSize({ width: 1000, height: 760 })
-    await openWidget(profile.page, 'widget-geometry')
-    const launcher = profile.page.getByRole('button', { name: 'Close GhostChat' })
-    const panel = profile.page.getByRole('region', { name: 'GhostChat panel' })
-    const resize = profile.page.getByRole('button', { name: 'Resize GhostChat' })
-    const firstPanel = (await panel.boundingBox())!
-    await resize.focus()
-    await resize.press('ArrowLeft')
-    await expect
-      .poll(async () => Math.round((await panel.boundingBox())!.width))
-      .toBe(Math.round(firstPanel.width) + 16)
-    const savedWidth = (await panel.boundingBox())!.width
+    await page.setViewportSize({ width: 1000, height: 1050 })
+    await openWidget(page, 'widget-geometry')
+    const launcher = page.getByRole('button', { name: 'Close GhostChat' })
+    const panel = page.getByRole('region', { name: 'GhostChat panel' })
+    const widthHandle = panel.getByRole('button', { name: 'Resize GhostChat width' })
+    const heightHandle = panel.getByRole('button', { name: 'Resize GhostChat height' })
+    const box = async () => (await panel.boundingBox())!
+
+    await expect(widthHandle).toHaveAttribute('data-edge', 'left')
+    await expect(heightHandle).toHaveAttribute('data-edge', 'top')
+    expect(await widthHandle.evaluate((el) => getComputedStyle(el, '::after').width)).toBe('2px')
+    expect(await heightHandle.evaluate((el) => getComputedStyle(el, '::after').height)).toBe('2px')
+
+    const firstPanel = await box()
+    await widthHandle.press('ArrowLeft')
+    await expect.poll(async () => (await box()).width).toBeCloseTo(firstPanel.width + 16, 0)
+    const side = (await widthHandle.boundingBox())!
+    await page.mouse.move(side.x + side.width / 2, side.y + side.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(side.x + side.width / 2 - 40, side.y + side.height / 2, { steps: 4 })
+    await page.mouse.up()
+    await expect.poll(async () => (await box()).width).toBeCloseTo(firstPanel.width + 56, 0)
+    const savedWidth = (await box()).width
+    await heightHandle.press('ArrowUp')
+    await expect.poll(async () => (await box()).height).toBeCloseTo(firstPanel.height + 16, 0)
+    await heightHandle.press('ArrowDown')
+    await expect.poll(async () => (await box()).height).toBeCloseTo(firstPanel.height, 0)
+
+    const top = (await heightHandle.boundingBox())!
+    await page.mouse.move(top.x + top.width / 2, top.y + top.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(top.x + top.width / 2, top.y + top.height / 2 + 90, { steps: 6 })
+    await page.mouse.up()
+    await expect.poll(async () => (await box()).height).toBeCloseTo(firstPanel.height - 90, 0)
+    const shortened = await box()
+    expect(shortened.y + shortened.height).toBeCloseTo(firstPanel.y + firstPanel.height, 0)
+    expect(shortened.width).toBeCloseTo(savedWidth, 0)
+
+    const touchHandle = (await heightHandle.boundingBox())!
+    expect(touchHandle.height).toBeGreaterThanOrEqual(24)
+    const tx = Math.round(touchHandle.x + touchHandle.width / 2)
+    const ty = Math.round(touchHandle.y + touchHandle.height / 2)
+    const cdp = await context.newCDPSession(page)
+    try {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx, y: ty - 36 }] })
+      await expect.poll(async () => (await box()).height).toBeCloseTo(shortened.height + 36, 0)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+      await expect.poll(async () => (await box()).height).toBeCloseTo(shortened.height, 0)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tx, y: ty }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: tx, y: ty - 54 }] })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } finally {
+      await cdp.detach()
+    }
+    await expect.poll(async () => (await box()).height).toBeCloseTo(shortened.height + 54, 0)
+    const savedHeight = (await box()).height
+    const evidence = process.env.GHOSTCHAT_RESIZE_EVIDENCE
+    if (evidence) {
+      await mkdir(evidence, { recursive: true })
+      await heightHandle.blur()
+      await page.mouse.move(4, 4)
+      await panel.screenshot({ path: join(evidence, 'widget-resize-edges.png') })
+    }
+
     const firstLauncher = (await launcher.boundingBox())!
-    await profile.page.mouse.move(firstLauncher.x + 22, firstLauncher.y + 22)
-    await profile.page.mouse.down()
-    await profile.page.mouse.move(firstLauncher.x - 116, firstLauncher.y - 47, { steps: 8 })
-    await profile.page.mouse.up()
+    await page.mouse.move(firstLauncher.x + 22, firstLauncher.y + 22)
+    await page.mouse.down()
+    await page.mouse.move(firstLauncher.x - 116, firstLauncher.y - 47, { steps: 8 })
+    await page.mouse.up()
     await expect(launcher).toHaveAttribute('aria-expanded', 'true')
     await expect.poll(async () => (await launcher.boundingBox())!.x).toBeLessThan(firstLauncher.x - 100)
     const savedX = (await launcher.boundingBox())!.x
-    await profile.page.setViewportSize({ width: 320, height: 590 })
+
+    await page.setViewportSize({ width: 320, height: 590 })
     await expect
       .poll(async () => {
-        const box = (await panel.boundingBox())!
-        return box.x >= 0 && box.x + box.width <= 320 && box.y + box.height <= 590
+        const narrow = await box()
+        return narrow.x >= 0 && narrow.x + narrow.width <= 320 && narrow.y >= 0 && narrow.y + narrow.height <= 590
       })
       .toBe(true)
-    await profile.page.setViewportSize({ width: 1000, height: 760 })
+    await expect(heightHandle).toBeVisible()
+    await expect(widthHandle).toHaveCount(0)
+    expect((await box()).height).toBeLessThan(savedHeight)
+
+    await page.setViewportSize({ width: 1000, height: 1050 })
     await expect.poll(async () => (await launcher.boundingBox())!.x).toBeCloseTo(savedX, 0)
-    await profile.page.reload()
+    await page.reload()
     await expect(panel).toBeVisible()
-    await expect.poll(async () => (await panel.boundingBox())!.width).toBeCloseTo(savedWidth, 0)
+    await expect.poll(async () => (await box()).width).toBeCloseTo(savedWidth, 0)
+    await expect.poll(async () => (await box()).height).toBeCloseTo(savedHeight, 0)
     await expect.poll(async () => (await launcher.boundingBox())!.x).toBeCloseTo(savedX, 0)
+
+    const relocatedLauncher = (await launcher.boundingBox())!
+    await page.mouse.move(relocatedLauncher.x + 22, relocatedLauncher.y + 22)
+    await page.mouse.down()
+    await page.mouse.move(relocatedLauncher.x + 22, 110, { steps: 9 })
+    await page.mouse.up()
+    await expect(heightHandle).toHaveAttribute('data-edge', 'bottom')
+    const below = await box()
+    await heightHandle.press('ArrowDown')
+    await expect.poll(async () => (await box()).height).toBeCloseTo(below.height + 16, 0)
+    expect((await box()).y).toBeCloseTo(below.y, 0)
   } finally {
     await profile.close()
   }

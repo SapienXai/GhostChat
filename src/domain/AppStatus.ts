@@ -5,6 +5,7 @@ import { APP_STATUS_STORAGE_KEY } from '@/constants/config'
 import StorageEffect from './modules/StorageEffect'
 import ChatRoomDomain, { SendType } from '@/domain/ChatRoom'
 import { map } from 'rxjs'
+import { DEFAULT_PANEL_HEIGHT } from '@/utils/widgetGeometry'
 import { canonicalStoredRoomId, getCurrentDomainRoomId } from '@/utils/roomRouting'
 
 export interface AppStatus {
@@ -12,6 +13,7 @@ export interface AppStatus {
   unread: number
   unreadRoomId?: string
   panelWidth?: number
+  panelHeight?: number
   position: { x: number; y: number }
 }
 
@@ -19,6 +21,7 @@ export const defaultStatusState = {
   open: false,
   unread: 0,
   panelWidth: 400,
+  panelHeight: DEFAULT_PANEL_HEIGHT,
   position: { x: window.innerWidth - 42, y: window.innerHeight - 16 }
 }
 
@@ -129,6 +132,19 @@ const AppStatusDomain = Remesh.domain({
       impl: ({ get }, panelWidth: number) => UpdateStatusCommand({ ...get(StatusState()), panelWidth })
     })
 
+    const PanelHeightQuery = domain.query({
+      name: 'AppStatus.PanelHeightQuery',
+      impl: ({ get }) => {
+        const height = get(StatusState()).panelHeight
+        return typeof height === 'number' && Number.isFinite(height) ? height : DEFAULT_PANEL_HEIGHT
+      }
+    })
+
+    const UpdatePanelHeightCommand = domain.command({
+      name: 'AppStatus.UpdatePanelHeightCommand',
+      impl: ({ get }, panelHeight: number) => UpdateStatusCommand({ ...get(StatusState()), panelHeight })
+    })
+
     const PreviewPositionCommand = domain.command({
       name: 'AppStatus.PreviewPositionCommand',
       impl: ({ get }, position: AppStatus['position']) => StatusState().new({ ...get(StatusState()), position })
@@ -184,6 +200,7 @@ const AppStatusDomain = Remesh.domain({
         HasUnreadQuery,
         PositionQuery,
         PanelWidthQuery,
+        PanelHeightQuery,
         StatusLoadIsFinishedQuery
       },
       command: {
@@ -191,6 +208,7 @@ const AppStatusDomain = Remesh.domain({
         UpdateUnreadCommand,
         UpdatePositionCommand,
         UpdatePanelWidthCommand,
+        UpdatePanelHeightCommand,
         PreviewPositionCommand
       },
       event: {

@@ -1,7 +1,12 @@
 import { type ReactNode, type FC, useEffect, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react'
-import { usePointerGesture } from '@/hooks/usePointerGesture'
-import { clampLauncher, clampPanelWidth, LAUNCHER_SIZE } from '@/utils/widgetGeometry'
-import { GripVerticalIcon } from 'lucide-react'
+import {
+  clampLauncher,
+  clampPanelHeight,
+  clampPanelWidth,
+  LAUNCHER_SIZE,
+  MIN_PANEL_HEIGHT
+} from '@/utils/widgetGeometry'
+import ResizeHandle from './resize-handle'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import AppStatusDomain from '@/domain/AppStatus'
 import { useRemeshDomain, useRemeshQuery, useRemeshSend } from 'remesh-react'
@@ -54,31 +59,23 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
   const send = useRemeshSend()
   const position = useRemeshQuery(appStatusDomain.query.PositionQuery())
   const storedWidth = useRemeshQuery(appStatusDomain.query.PanelWidthQuery())
+  const storedHeight = useRemeshQuery(appStatusDomain.query.PanelHeightQuery())
   const { width, height } = useWindowResize()
   const { x, y } = clampLauncher(position.x, position.y, width, height)
   const [previewWidth, setPreviewWidth] = useState<number>()
-  const resizeFrom = useRef(0)
-  const resizeTo = useRef(0)
+  const [previewHeight, setPreviewHeight] = useState<number>()
   const right = x >= width / 2
   const panelWidth = clampPanelWidth(previewWidth ?? storedWidth, width)
   const reduceMotion = useReducedMotion()
   const above = y - LAUNCHER_SIZE - 10
   const below = height - y - 18
-  const panelHeight = Math.min(660, Math.max(0, Math.max(above, below) - 8))
-  const panelTop = above >= below ? above - panelHeight : y + 10
+  const aboveLauncher = above >= below
+  const availableHeight = Math.max(0, Math.max(above, below) - 8)
+  const panelHeight = clampPanelHeight(previewHeight ?? storedHeight, availableHeight)
+  const panelTop = aboveLauncher ? above - panelHeight : y + 10
   const panelLeft = Math.max(
     8,
     Math.min(right ? x + LAUNCHER_SIZE / 2 - panelWidth : x - LAUNCHER_SIZE / 2, width - panelWidth - 8)
-  )
-  const resize = usePointerGesture<HTMLButtonElement>(
-    (dx) => {
-      resizeTo.current = clampPanelWidth(resizeFrom.current + (right ? -dx : dx), width)
-      setPreviewWidth(resizeTo.current)
-    },
-    (cancelled) => {
-      if (!cancelled) send(appStatusDomain.command.UpdatePanelWidthCommand(resizeTo.current))
-      setPreviewWidth(undefined)
-    }
   )
   const containerRef = useRef<HTMLDivElement | null>(null)
   const handleWheelCapture = (event: ReactWheelEvent<HTMLDivElement>) => {
@@ -164,32 +161,26 @@ const AppMain: FC<AppMainProps> = ({ children, className }) => {
             left: panelLeft,
             top: panelTop
           }}
-          className={cn('gc-widget fixed z-infinity flex min-w-0 flex-col overflow-hidden font-sans', className)}
+          className={cn('gc-widget fixed z-infinity min-w-0 font-sans', className)}
         >
-          {children}
+          <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[inherit]">{children}</div>
           {width >= 520 && (
-            <button
-              type="button"
-              aria-label="Resize GhostChat"
-              title="Resize GhostChat · use arrow keys"
-              {...resize}
-              onPointerDown={(event) => {
-                resizeFrom.current = panelWidth
-                resize.onPointerDown(event)
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-                event.preventDefault()
-                const delta = (event.key === 'ArrowRight' ? 16 : -16) * (right ? -1 : 1)
-                send(appStatusDomain.command.UpdatePanelWidthCommand(clampPanelWidth(panelWidth + delta, width)))
-              }}
-              className={cn(
-                'gc-resize absolute top-1/2 z-10 grid h-12 w-4 -translate-y-1/2 touch-none cursor-ew-resize place-items-center rounded-sm',
-                right ? 'left-0' : 'right-0'
-              )}
-            >
-              <GripVerticalIcon className="size-3.5" aria-hidden="true" />
-            </button>
+            <ResizeHandle
+              edge={right ? 'left' : 'right'}
+              size={panelWidth}
+              clamp={(value) => clampPanelWidth(value, width)}
+              onPreview={setPreviewWidth}
+              onSave={(value) => send(appStatusDomain.command.UpdatePanelWidthCommand(value))}
+            />
+          )}
+          {availableHeight > MIN_PANEL_HEIGHT && (
+            <ResizeHandle
+              edge={aboveLauncher ? 'top' : 'bottom'}
+              size={panelHeight}
+              clamp={(value) => clampPanelHeight(value, availableHeight)}
+              onPreview={setPreviewHeight}
+              onSave={(value) => send(appStatusDomain.command.UpdatePanelHeightCommand(value))}
+            />
           )}
         </motion.div>
       )}

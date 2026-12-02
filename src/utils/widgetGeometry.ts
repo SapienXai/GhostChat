@@ -1,4 +1,6 @@
 export const LAUNCHER_SIZE = 56
+export const DEFAULT_PANEL_HEIGHT = 660
+export const MIN_PANEL_HEIGHT = 320
 
 export function clampLauncher(x: number, y: number, width: number, height: number) {
   return {
@@ -9,4 +11,8 @@ export function clampLauncher(x: number, y: number, width: number, height: numbe
 
 export function clampPanelWidth(size: number, width: number) {
   return Math.min(Math.max(size, 320), Math.min(680, width - 16))
+}
+
+export function clampPanelHeight(size: number, availableHeight: number) {
+  return Math.min(Math.max(size, MIN_PANEL_HEIGHT), availableHeight)
 }

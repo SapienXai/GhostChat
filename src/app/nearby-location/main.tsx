@@ -24,7 +24,11 @@ function LocationWindow({ token }: { token: string }) {
   async function locate() {
     setLoading(true)
     try {
-      const allowed = await browser.permissions.request({ permissions: ['geolocation'] })
+      const request: Parameters<typeof browser.permissions.request>[0] & { data_collection?: ['locationInfo'] } = {
+        permissions: ['geolocation']
+      }
+      if (import.meta.env.FIREFOX) request.data_collection = ['locationInfo']
+      const allowed = await browser.permissions.request(request)
       if (!allowed) {
         respond({ status: 'denied' })
         return

@@ -31,9 +31,15 @@ export type ActivitySnapshot = {
 
 export const initialActivity: ActivitySnapshot = { phase: 'scanning', reached: 0, rooms: [] }
 
-export function selectActivityRelays(directory: RelayDirectory) {
+export function localActivityRegions(metro?: string) {
+  return metro ? [metro, metro.slice(0, 2)] : []
+}
+
+export function selectActivityRelays(directory: RelayDirectory, metro?: string) {
+  const local = localActivityRegions(metro)
+  const regions = new Set([...local, ...activityPlaces.keys()])
   const offers = new Map<string, string[]>()
-  for (const region of activityPlaces.keys()) {
+  for (const region of regions) {
     for (const url of selectNearbyRelays(region, directory)) {
       const regions = offers.get(url) ?? []
       regions.push(region)
@@ -48,7 +54,10 @@ export function selectActivityRelays(directory: RelayDirectory) {
     let best: [string, string[]] | undefined
     let gain = -1
     for (const offer of offers) {
-      const newCoverage = offer[1].filter((region) => !covered.has(region)).length
+      const newCoverage = offer[1].reduce(
+        (score, region) => score + (covered.has(region) ? 0 : local.includes(region) ? 8 : 1),
+        0
+      )
       if (newCoverage > gain || (newCoverage === gain && offer[1].length > best![1].length)) {
         best = offer
         gain = newCoverage

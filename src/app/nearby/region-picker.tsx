@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser'
-import { ChevronRightIcon, CrosshairIcon, MapPinIcon, SearchIcon, StarIcon } from 'lucide-react'
+import { ChevronRightIcon, MapPinIcon, SearchIcon, StarIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cities } from '@/domain/nearby/region'
@@ -43,14 +43,10 @@ export function savePlaces(value: PlacePreferences) {
 
 export function RegionPicker({
   preferences,
-  onPlace,
-  onLocate,
-  locating
+  onPlace
 }: {
   preferences: PlacePreferences
   onPlace: (place: Place) => void
-  onLocate: () => void
-  locating: boolean
 }) {
   const [places, setPlaces] = useState(starterPlaces)
   const [search, setSearch] = useState('')
@@ -103,17 +99,6 @@ export function RegionPicker({
             autoComplete="off"
           />
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          className="gc-rail-button h-8 w-fit justify-start rounded-lg px-1.5"
-          disabled={locating}
-          onClick={onLocate}
-        >
-          <CrosshairIcon className="size-4" aria-hidden="true" />
-          {locating ? 'Getting location…' : 'Use approximate location'}
-        </Button>
       </div>
       <section
         aria-label={terms.length ? 'Search results' : shortcuts.length ? 'Saved and recent places' : 'Suggested places'}
@@ -131,7 +116,6 @@ export function RegionPicker({
                   variant="ghost"
                   className="gc-rail-button h-auto min-h-11 w-full justify-start gap-2.5 px-2 py-1.5 text-left"
                   aria-label={placeLabel(item)}
-                  disabled={locating}
                   onClick={() => onPlace(item)}
                 >
                   <span className="gc-icon-tile grid size-7 shrink-0 place-items-center rounded-lg">

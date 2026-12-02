@@ -8,6 +8,7 @@ import { NEARBY_PORT, type NearbyInput, type NearbyOutput } from './channel'
 import { selectNearbyRelays, type RelayDirectory } from './directory'
 import { isRegion } from './region'
 import { installNearbyFrameAccess } from './frameAccess'
+import { installNearbyLocation } from './location-background'
 import { installNearbyActivity } from './activity-background'
 
 type Port = Browser.runtime.Port
@@ -218,6 +219,7 @@ export function installNearby() {
     return directory
   }
   installNearbyActivity(authorize, loadDirectory)
+  installNearbyLocation(authorize)
 
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== NEARBY_PORT) return

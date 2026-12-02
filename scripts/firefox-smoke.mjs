@@ -70,16 +70,13 @@ async function openFirefox(label) {
   const widgetUrl = /^moz-extension:\/\/[^/]+\/nearby-widget\.html#widget=/
   await expect.poll(() => fixture.page.frame({ url: widgetUrl }) !== null).toBe(true)
   const frame = fixture.page.frame({ url: widgetUrl })
-  await expect(frame.getByRole('heading', { name: 'Nearby', exact: true })).toBeVisible()
-  const activeRooms = frame.getByRole('button', { name: 'Active rooms', exact: true })
-  await expect(activeRooms).toBeVisible()
+  await expect(frame.getByRole('heading', { name: 'Active rooms', exact: true })).toBeVisible()
   if (label === 'a' && process.env.GHOSTCHAT_FIREFOX_ACTIVITY === '1') {
-    await activeRooms.click()
     const rooms = frame.getByRole('list', { name: 'Rooms by recent activity' })
     await expect(rooms).toBeVisible({ timeout: 75_000 })
     console.log('FIREFOX_NEARBY_ACTIVITY', JSON.stringify(await rooms.getByRole('button').allTextContents()))
-    await frame.getByRole('button', { name: 'Find a place', exact: true }).click()
   }
+  await frame.getByRole('button', { name: 'Browse places', exact: true }).click()
   await frame.getByRole('searchbox', { name: 'Find a place' }).fill('Istanbul')
   await frame.getByRole('button', { name: 'Istanbul, Türkiye' }).click()
   await expect(frame.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()

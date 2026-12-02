@@ -1,6 +1,5 @@
 import { browser, type Browser } from 'wxt/browser'
 import {
-  ActivityIcon,
   ArrowLeftIcon,
   BanIcon,
   CornerDownLeftIcon,
@@ -26,6 +25,8 @@ import {
 } from '@/domain/nearby/channel'
 import { EVENT } from '@/constants/event'
 import { messenger } from '@/messenger'
+import { activityPlaces } from '@/domain/nearby/activity'
+import { NEARBY_LOCATION_PORT, type LocationResult } from '@/domain/nearby/location'
 import { regionAt, scales } from '@/domain/nearby/region'
 import { USER_INFO_STORAGE_KEY } from '@/constants/config'
 import type { UserInfo } from '@/domain/UserInfo'
@@ -56,7 +57,10 @@ function Nearby({ frameToken }: { frameToken?: string }) {
   const [mode, setMode] = useState<UserInfo['themeMode']>('system')
   const theme = useExtensionTheme(mode)
   const [place, setPlace] = useState<Place>()
-  const [showActivity, setShowActivity] = useState(false)
+  const [browsing, setBrowsing] = useState(false)
+  const [nearbyArea, setNearbyArea] = useState<string>()
+  const [locationError, setLocationError] = useState<string>()
+  const cancelLocation = useRef<(() => void) | undefined>(undefined)
   const [preferences, setPreferences] = useState(initialPlaces)
   const [nickname, setNickname] = useState('')
   const [location, setLocation] = useState<string>()
@@ -194,27 +198,65 @@ function Nearby({ frameToken }: { frameToken?: string }) {
     }
   }, [room, frameToken])
 
-  async function locate() {
+  useEffect(() => () => cancelLocation.current?.(), [])
+
+  function locate() {
+    if (cancelLocation.current) return
     setLocating(true)
-    setError('')
-    try {
-      const allowed = await browser.permissions.request({ permissions: ['geolocation'] })
-      if (!allowed || !navigator.geolocation) throw new Error('Location unavailable')
-      const region = await new Promise<string | undefined>((resolve, reject) =>
-        navigator.geolocation.getCurrentPosition(
-          ({ coords }) => resolve(regionAt(coords.latitude, coords.longitude)),
-          reject,
-          { enableHighAccuracy: false, maximumAge: 0, timeout: 10_000 }
-        )
-      )
-      if (!region) throw new Error('Location unavailable')
-      setPlace(undefined)
-      setLocation(region)
-    } catch {
-      setError('Location is unavailable. You can choose a region manually.')
-    } finally {
+    setLocationError(undefined)
+    const request = browser.runtime.connect({ name: NEARBY_LOCATION_PORT })
+    const keepalive = setInterval(() => request.postMessage({ type: 'keepalive' }), 20_000)
+    function stop() {
+      clearInterval(keepalive)
+      if (cancelLocation.current !== cancel) return false
+      cancelLocation.current = undefined
       setLocating(false)
+      return true
     }
+    function cancel() {
+      stop()
+      request.disconnect()
+    }
+    cancelLocation.current = cancel
+    request.onDisconnect.addListener(() => {
+      if (stop()) setLocationError('Location interrupted. Try Near me again or browse by place.')
+    })
+    request.onMessage.addListener((result: LocationResult) => {
+      if (!stop()) return
+      request.disconnect()
+      if (result.status === 'located') {
+        setNearbyArea(result.region)
+        return
+      }
+      if (result.status !== 'cancelled') {
+        setLocationError(
+          {
+            denied: 'Location access was blocked. Check your browser and system settings or browse by place.',
+            unavailable: 'Your device couldn’t provide a location. Try again or browse by place.',
+            timeout: 'Location took too long. Try again or browse by place.'
+          }[result.status]
+        )
+      }
+    })
+    request.postMessage({ type: 'locate', frameToken })
+  }
+
+  function chooseActivity(region: string) {
+    cancelLocation.current?.()
+    const local = nearbyArea && (region === nearbyArea.slice(0, 4) || region === nearbyArea.slice(0, 2))
+    if (local) {
+      setPlace(undefined)
+      setLocation(nearbyArea)
+    } else {
+      const preset = activityPlaces.get(region)
+      if (!preset) return
+      const [name, lat, lon] = preset
+      const [city, country = city!] = name.split(', ')
+      setPlace([city!, country, lat, lon])
+      setLocation(undefined)
+    }
+    setScale(region.length)
+    setError('')
   }
 
   function leave(keepLocation = false) {
@@ -234,6 +276,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
     leave()
     setPlace(undefined)
     setLocation(undefined)
+    setBrowsing(true)
   }
 
   function widenArea() {
@@ -482,61 +525,65 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                 </div>
               </form>
             </>
-          ) : showActivity ? (
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5 sm:px-5">
+          ) : !area && !browsing ? (
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
               <ActiveRooms
+                key={nearbyArea?.slice(0, 4) ?? 'global'}
                 frameToken={frameToken}
-                onBack={() => {
-                  setShowActivity(false)
+                metro={nearbyArea?.slice(0, 4)}
+                locationPending={locating}
+                locationError={locationError}
+                onBrowse={() => {
+                  cancelLocation.current?.()
+                  setBrowsing(true)
                   requestAnimationFrame(() => joinHeading.current?.focus())
                 }}
-                onSelect={(value) => {
-                  setShowActivity(false)
-                  setPlace(value)
-                  setScale(2)
-                  setError('')
+                onLocate={locate}
+                onClearLocation={() => {
+                  setNearbyArea(undefined)
+                  setLocationError(undefined)
                 }}
+                onSelect={chooseActivity}
               />
             </div>
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5 sm:px-5">
+              {!area && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="gc-rail-button -ml-1 mb-3"
+                  onClick={() => {
+                    setBrowsing(false)
+                    requestAnimationFrame(() => document.getElementById('active-rooms-heading')?.focus())
+                  }}
+                >
+                  <ArrowLeftIcon className="size-3.5" aria-hidden="true" /> Active rooms
+                </Button>
+              )}
               <div className="mb-3 flex items-start gap-2.5">
                 <span className="gc-icon-tile grid size-10 shrink-0 place-items-center rounded-xl">
                   <MapPinIcon className="size-[18px]" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
                   <h1 className="text-lg font-semibold leading-tight tracking-tight" ref={joinHeading} tabIndex={-1}>
-                    {area ? placeName : 'Nearby'}
+                    {area ? placeName : 'Browse places'}
                   </h1>
                   <p className="gc-muted mt-0.5 text-xs leading-relaxed">
                     {area ? 'Choose an area for public chat.' : 'Find public chats by city or region.'}
                   </p>
                 </div>
-                {!area && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    className="gc-rail-button ml-auto shrink-0 self-center px-2"
-                    disabled={locating}
-                    onClick={(event) => {
-                      if (event.nativeEvent.isTrusted) setShowActivity(true)
-                    }}
-                  >
-                    <ActivityIcon className="size-4" aria-hidden="true" /> Active rooms
-                  </Button>
-                )}
               </div>
               {!area ? (
                 <RegionPicker
                   preferences={preferences}
                   onPlace={(value) => {
                     setPlace(value)
+                    setScale(4)
                     setLocation(undefined)
                     setError('')
                   }}
-                  onLocate={() => void locate()}
-                  locating={locating}
                 />
               ) : (
                 <form id="nearby-join" className="flex flex-col gap-2.5" onSubmit={join}>

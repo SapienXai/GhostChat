@@ -3808,11 +3808,13 @@ async function openNearbyFrame(page: Page) {
   const url = /^(?:chrome|moz)-extension:\/\/[^/]+\/nearby-widget\.html#widget=/
   await expect.poll(() => page.frame({ url }) !== null).toBe(true)
   const frame = page.frame({ url })!
-  await expect(frame.getByRole('heading', { name: 'Nearby', exact: true })).toBeVisible()
+  await expect(frame.getByRole('heading', { name: 'Active rooms', exact: true })).toBeVisible()
   return frame
 }
 
 async function chooseNearbyPlace(frame: Frame, place: string, query = place.split(',')[0]!) {
+  const browse = frame.getByRole('button', { name: 'Browse places', exact: true })
+  if (await browse.isVisible()) await browse.click()
   await frame.getByRole('searchbox', { name: 'Find a place' }).fill(query)
   await frame.getByRole('button', { name: place, exact: true }).click()
   await expect(frame.getByRole('heading', { name: place })).toBeFocused()
@@ -3843,6 +3845,7 @@ test('Nearby manual selection requires consent and stays separate from Website c
         return chrome.permissions.contains({ permissions: ['geolocation'] })
       })
     expect(await permission()).toBe(false)
+    await nearby.getByRole('button', { name: 'Browse places', exact: true }).click()
     for (const query of ['İstanbul', 'Turkey']) {
       await nearby.getByRole('searchbox', { name: 'Find a place' }).fill(query)
       await expect(nearby.getByRole('button', { name: 'Istanbul, Türkiye' })).toBeVisible()
@@ -3999,13 +4002,14 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
       })
 
     await openWidget(profile.page, 'activity-first')
-    const first = await openNearbyFrame(profile.page)
     expect((await tracker()).created).toBe(0)
-    await first.getByRole('button', { name: 'Active rooms', exact: true }).click()
+    const first = await openNearbyFrame(profile.page)
     const list = first.getByRole('list', { name: 'Rooms by recent activity' })
     await expect(list.getByRole('button').first()).toContainText('São Paulo')
-    await expect(list.getByRole('button').first()).toContainText('1 recent writer · 1 observed identity')
-    await expect(list.getByRole('button').nth(1)).toContainText('0 recent writers · 2 observed identities')
+    await expect(list.getByRole('button').first()).toContainText('1 recent writer')
+    await expect(list.getByRole('button')).toHaveCount(1)
+    await first.getByText('Quiet rooms', { exact: true }).click()
+    await expect(first.getByRole('list', { name: 'Quiet rooms' }).getByRole('button')).toContainText('London')
     const afterStart = await tracker()
     expect(afterStart.open).toBeGreaterThan(0)
     expect(afterStart.created).toBeLessThanOrEqual(6)
@@ -4014,7 +4018,6 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     const secondPage = await profile.context.newPage()
     await openWidget(secondPage, 'activity-second')
     const second = await openNearbyFrame(secondPage)
-    await second.getByRole('button', { name: 'Active rooms', exact: true }).click()
     await expect(second.getByRole('list', { name: 'Rooms by recent activity' })).toBeVisible()
     expect((await tracker()).created).toBe(afterStart.created)
 
@@ -4024,8 +4027,8 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     await expect(first.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
     expect((await tracker()).open).toBe(afterStart.open)
 
-    await second.getByRole('button', { name: 'Find a place' }).click()
-    await expect(second.getByRole('heading', { name: 'Nearby', exact: true })).toBeFocused()
+    await second.getByRole('button', { name: 'Browse places', exact: true }).click()
+    await expect(second.getByRole('heading', { name: 'Browse places', exact: true })).toBeFocused()
     await expect.poll(async () => (await tracker()).open).toBe(0)
     expect((await tracker()).published).toBe(0)
 
@@ -4040,6 +4043,54 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
   }
 })
 
+test('Near me completes in the extension permission window on a site blocking frame geolocation', async () => {
+  const profile = await openProfile('nearby-location-window')
+  try {
+    await profile.context.route('https://nearby-location-policy.ghostchat-test.example/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        headers: { 'Permissions-Policy': 'geolocation=()' },
+        body: '<!doctype html><title>Restricted geolocation</title>'
+      })
+    )
+    await openWidget(profile.page, 'nearby-location-policy')
+    const nearby = await openNearbyFrame(profile.page)
+    const allowedInFrame = await nearby.evaluate(() =>
+      (
+        document as Document & { featurePolicy?: { allowsFeature: (feature: string) => boolean } }
+      ).featurePolicy?.allowsFeature('geolocation')
+    )
+    expect(allowedInFrame).toBe(false)
+    const popupPromise = profile.context.waitForEvent('page')
+    await nearby.getByRole('button', { name: 'Near me', exact: true }).click()
+    const popup = await popupPromise
+    await popup.waitForURL(/nearby-location\.html#/)
+    await expect(popup.getByRole('heading', { name: 'Find chats near you' })).toBeVisible()
+    await popup.evaluate(() => {
+      const { chrome } = globalThis as typeof globalThis & { chrome: typeof Browser }
+      chrome.permissions.request = async () => true
+      navigator.geolocation.getCurrentPosition = (success) => {
+        success({ coords: { latitude: 39.9334, longitude: 32.8597 }, timestamp: Date.now() } as GeolocationPosition)
+      }
+    })
+    await popup
+      .getByRole('button', { name: 'Allow location' })
+      .click()
+      .catch((error) => {
+        if (!popup.isClosed()) throw error
+      })
+    await expect(nearby.getByRole('heading', { name: 'Near you', exact: true })).toBeVisible()
+    await expect.poll(() => popup.isClosed()).toBe(true)
+    await expect(nearby.getByRole('button', { name: 'Near me', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await nearby.getByRole('button', { name: 'Open your local room' }).click()
+    await expect(nearby.getByRole('heading', { name: 'Around your location' })).toBeVisible()
+    await expect(nearby.getByRole('radio', { name: 'Metro area' })).toBeChecked()
+    await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+  } finally {
+    await profile.close()
+  }
+})
+
 test('Active rooms receives genuine public activity in the packaged browser', async () => {
   test.skip(process.env.GHOSTCHAT_NEARBY_ACTIVITY_LIVE !== '1', 'Requires live public relay access')
   test.setTimeout(110_000)
@@ -4048,15 +4099,14 @@ test('Active rooms receives genuine public activity in the packaged browser', as
     await profile.page.setViewportSize({ width: 390, height: 730 })
     await openWidget(profile.page, 'activity-live')
     const frame = await openNearbyFrame(profile.page)
-    await frame.getByRole('button', { name: 'Active rooms', exact: true }).click()
     await expect(frame.getByRole('list', { name: 'Rooms by recent activity' })).toBeVisible({ timeout: 75_000 })
-    await expect(frame.getByRole('status', { name: '', exact: true }).filter({ hasText: 'Scan complete' })).toBeVisible(
-      { timeout: 95_000 }
-    )
+    await expect(
+      frame.getByRole('status', { name: '', exact: true }).filter({ hasText: /Checked \d+ regions?/ })
+    ).toBeVisible({ timeout: 95_000 })
     console.log(
       'NEARBY_ACTIVITY',
       JSON.stringify({
-        coverage: await frame.getByText(/Scan complete/).textContent(),
+        coverage: await frame.getByText(/Checked \d+ regions?/).textContent(),
         rows: await frame.getByRole('list', { name: 'Rooms by recent activity' }).getByRole('button').allTextContents()
       })
     )

@@ -39,7 +39,13 @@ for (const [browser, mv] of Object.entries({ chrome: 3, edge: 3, firefox: 2 })) 
   const resources = manifest.web_accessible_resources.flatMap((entry) =>
     typeof entry === 'string' ? [entry] : entry.resources
   )
-  for (const path of ['nearby.html', 'nearby-relays.json', 'nearby-relays-LICENSE.txt', 'nearby-places.json']) {
+  for (const path of [
+    'nearby.html',
+    'nearby-location.html',
+    'nearby-relays.json',
+    'nearby-relays-LICENSE.txt',
+    'nearby-places.json'
+  ]) {
     assert(paths.has(path))
     assert(!resources.includes(path))
   }

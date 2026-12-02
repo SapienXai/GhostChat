@@ -18,7 +18,6 @@ export default function NearbyPanel() {
     const iframe = document.createElement('iframe')
     iframe.title = 'Nearby chat'
     iframe.referrerPolicy = 'no-referrer'
-    iframe.allow = 'geolocation'
     Object.assign(iframe.style, { display: 'block', border: '0', width: '100%', height: '100%' })
     let closed = false
     const extension = browser.runtime.getURL('/').slice(0, -1)

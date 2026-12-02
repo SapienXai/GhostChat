@@ -121,6 +121,15 @@ test('Nearby room discovery bounds relay coverage and samples only curated wide 
   }
 })
 
+test('Nearby discovery prioritizes the approved metro and wide channels', () => {
+  const directory = JSON.parse(readFileSync('public/nearby-relays.json', 'utf8'))
+  const plan = selectActivityRelays(directory, 'sxp7')
+  const regions = new Set(Array.from(plan.values()).flat())
+  assert.ok(plan.size <= 6)
+  assert.ok(regions.has('sxp7') && regions.has('sx'))
+  assert.ok([...regions].every((region) => region.length === 2 || region === 'sxp7'))
+})
+
 test('Nearby activity ranks distinct chat writers above presence and ignores repeated or invalid events', () => {
   const sample = new ActivitySample()
   const subscribed = new Set(['6g', 'gc', 'dr'])

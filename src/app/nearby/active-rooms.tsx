@@ -3,6 +3,7 @@ import { ChevronRightIcon, Globe2Icon, MapPinIcon, NavigationIcon, RefreshCwIcon
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
+  ACTIVITY_WINDOW_SECONDS,
   activityPlaces,
   initialActivity,
   localActivityRegions,
@@ -46,9 +47,8 @@ export function ActiveRooms({
         return order(a.region) - order(b.region)
       })
     : sample.rooms
-  const near = rooms.filter(({ region, authors }) => local.includes(region) && authors > 0)
-  const active = rooms.filter(({ region, authors }) => !local.includes(region) && authors > 0)
-  const quiet = rooms.filter(({ authors }) => authors === 0)
+  const near = rooms.filter(({ region }) => local.includes(region))
+  const active = rooms.filter(({ region }) => !local.includes(region))
 
   useEffect(() => {
     let finished = false
@@ -105,8 +105,9 @@ export function ActiveRooms({
                 </span>
                 <span className="grid min-w-0 flex-1 gap-0.5">
                   <span className="text-[13px] font-semibold leading-tight text-[var(--gc-ink)]">{name}</span>
-                  <span className="gc-muted text-[11px]" title={`${identities} observed signing identities`}>
-                    {authors ? `${authors} recent ${authors === 1 ? 'writer' : 'writers'}` : 'No recent messages'}
+                  <span className="gc-muted text-[11px]">
+                    {authors} {authors === 1 ? 'writer' : 'writers'} · {identities}{' '}
+                    {identities === 1 ? 'identity' : 'identities'} seen
                   </span>
                 </span>
                 <ChevronRightIcon className="gc-muted size-4" aria-hidden="true" />
@@ -125,7 +126,9 @@ export function ActiveRooms({
           <h1 id="active-rooms-heading" className="text-xl font-semibold tracking-tight" tabIndex={-1}>
             Active rooms
           </h1>
-          <p className="gc-muted mt-1 text-xs">Find a public conversation to join.</p>
+          <p className="gc-muted mt-1 text-xs">
+            Messages and check-ins in a {ACTIVITY_WINDOW_SECONDS / 60}-minute sample.
+          </p>
         </div>
         <Button
           type="button"
@@ -133,6 +136,7 @@ export function ActiveRooms({
           variant="ghost"
           className="gc-rail-button size-9 shrink-0"
           aria-label="Scan again"
+          aria-describedby="nearby-scan-status"
           aria-disabled={scanning}
           onClick={(event) => {
             if (scanning || !event.nativeEvent.isTrusted) return
@@ -191,7 +195,7 @@ export function ActiveRooms({
               renderRooms(near, 'Active rooms near you')
             ) : (
               <p className="gc-muted my-2 text-xs">
-                {scanning ? 'Checking your area…' : 'No recent messages found in your area.'}
+                {scanning ? 'Checking your area…' : 'No recent activity found in your area.'}
               </p>
             )}
             <Button className="gc-rail-button -ml-1" size="sm" variant="ghost" onClick={() => onSelect(metro)}>
@@ -212,21 +216,15 @@ export function ActiveRooms({
             </p>
             <p className="gc-muted mt-1 text-xs leading-relaxed">
               {scanning
-                ? 'Active rooms appear as new messages arrive.'
+                ? 'Rooms appear as messages and check-ins arrive.'
                 : sample.reached
                   ? 'Browse a place to start a conversation.'
                   : 'Try scanning again or browse by place.'}
             </p>
           </div>
         )}
-        {quiet.length > 0 && (
-          <details className="mt-3 border-t border-[var(--gc-line)] pt-2">
-            <summary className="gc-muted cursor-pointer rounded-sm py-1.5 text-xs font-medium">Quiet rooms</summary>
-            {renderRooms(quiet, 'Quiet rooms')}
-          </details>
-        )}
       </div>
-      <p role="status" className="gc-muted mt-3 text-[11px]">
+      <p id="nearby-scan-status" role="status" className="gc-muted mt-3 text-[11px]">
         {sample.cached && sample.phase === 'error' && 'Couldn’t update · showing last scan'}
         {sample.cached && sample.phase === 'complete' && 'Showing recent scan'}
         {scanning && (sample.cached ? 'Updating rooms…' : 'Checking public rooms…')}

@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { NEARBY_CHAT, NEARBY_PRESENCE, readNearby, signNearby } from '../src/domain/nearby/adapter'
-import { activityPlaces, ActivitySample, selectActivityRelays } from '../src/domain/nearby/activity'
+import {
+  ACTIVITY_WINDOW_SECONDS,
+  activityPlaces,
+  ActivitySample,
+  selectActivityRelays
+} from '../src/domain/nearby/activity'
 import { selectNearbyRelays } from '../src/domain/nearby/directory'
 import { isRegion, regionAt, regionCenter } from '../src/domain/nearby/region'
 import { roomSecret } from '../src/domain/unified/protocol'
@@ -133,17 +138,21 @@ test('Nearby discovery prioritizes the approved metro and wide channels', () => 
 test('Nearby activity ranks distinct chat writers above presence and ignores repeated or invalid events', () => {
   const sample = new ActivitySample()
   const subscribed = new Set(['6g', 'gc', 'dr'])
-  const message = signNearby('6g', secret, now, { text: 'Test', name: '', manual: true })
+  const message = signNearby('6g', secret, now - 300, { text: 'Test', name: '', manual: true })
   sample.reach(['dr'])
   sample.observe(message, subscribed, now)
   sample.observe(message, subscribed, now)
   sample.observe(signNearby('6g', secret, now), subscribed, now)
   sample.observe(signNearby('gc', secret, now), subscribed, now)
   sample.observe(signNearby('gc', generateSecretKey(), now), subscribed, now)
-  sample.observe(signNearby('gc', secret, now - 151, { text: 'Expired', name: '', manual: true }), subscribed, now)
+  sample.observe(
+    signNearby('gc', secret, now - ACTIVITY_WINDOW_SECONDS - 1, { text: 'Expired', name: '', manual: true }),
+    subscribed,
+    now
+  )
   sample.observe({ ...message, content: 'Bad signature' }, subscribed, now)
   sample.observe(signNearby('6gk', secret, now), subscribed, now)
-  assert.deepEqual(sample.snapshot('complete'), {
+  assert.deepEqual(sample.snapshot('complete', now), {
     phase: 'complete',
     reached: 3,
     rooms: [
@@ -151,4 +160,14 @@ test('Nearby activity ranks distinct chat writers above presence and ignores rep
       { region: 'gc', authors: 0, identities: 2 }
     ]
   })
+  sample.beginScan()
+  assert.deepEqual(sample.snapshot('scanning', now + 301), {
+    phase: 'scanning',
+    reached: 0,
+    rooms: [
+      { region: 'gc', authors: 0, identities: 2 },
+      { region: '6g', authors: 0, identities: 1 }
+    ]
+  })
+  assert.deepEqual(sample.snapshot('complete', now + ACTIVITY_WINDOW_SECONDS + 1).rooms, [])
 })

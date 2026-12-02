@@ -32,13 +32,13 @@ export function signNearby(
   )
 }
 
-export function readNearby(value: unknown, region: string, now: number) {
+export function readNearby(value: unknown, region: string, now: number, maxAge = 150) {
   if (!value || typeof value !== 'object' || !isRegion(region)) return
   const event = value as Event
   if (
     (event.kind !== NEARBY_CHAT && event.kind !== NEARBY_PRESENCE) ||
     !Number.isSafeInteger(event.created_at) ||
-    event.created_at < now - 150 ||
+    event.created_at < now - maxAge ||
     event.created_at > now + 30 ||
     typeof event.pubkey !== 'string' ||
     !hexKey.test(event.pubkey) ||

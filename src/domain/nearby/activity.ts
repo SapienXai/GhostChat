@@ -3,7 +3,8 @@ import { readNearby } from './adapter'
 import { selectNearbyRelays, type RelayDirectory } from './directory'
 import { cities, regionAt } from './region'
 
-export const SCAN_DURATION_MS = 90_000
+export const SCAN_DURATION_MS = 10_000
+export const ACTIVITY_WINDOW_SECONDS = 10 * 60
 const MAX_RELAYS = 6
 const MAX_IDENTITIES_PER_ROOM = 512
 
@@ -23,6 +24,7 @@ export const activityPlaces = new Map(
 )
 
 export type RoomActivity = { region: string; authors: number; identities: number }
+type IdentityActivity = { lastSeen: number; lastWrite?: number }
 export type ActivitySnapshot = {
   phase: 'scanning' | 'complete' | 'error'
   reached: number
@@ -74,7 +76,11 @@ export function selectActivityRelays(directory: RelayDirectory, metro?: string) 
 
 export class ActivitySample {
   private readonly coverage = new Set<string>()
-  private readonly rooms = new Map<string, Map<string, boolean>>()
+  private readonly rooms = new Map<string, Map<string, IdentityActivity>>()
+
+  beginScan() {
+    this.coverage.clear()
+  }
 
   reach(regions: Iterable<string>) {
     for (const region of regions) this.coverage.add(region)
@@ -84,22 +90,33 @@ export class ActivitySample {
     const tag = Array.isArray(event?.tags) ? event.tags.find((tag) => Array.isArray(tag) && tag[0] === 'g') : undefined
     const region = tag?.[1]
     if (!region || !subscribed.has(region)) return
-    const valid = readNearby(event, region, now)
+    const valid = readNearby(event, region, now, ACTIVITY_WINDOW_SECONDS)
     if (!valid) return
 
     this.coverage.add(region)
-    const identities = this.rooms.get(region) ?? new Map<string, boolean>()
+    const identities = this.rooms.get(region) ?? new Map<string, IdentityActivity>()
     if (!identities.has(valid.author) && identities.size >= MAX_IDENTITIES_PER_ROOM) return
-    identities.set(valid.author, !valid.presence || identities.get(valid.author) === true)
+    const activity = identities.get(valid.author)
+    const time = valid.time / 1000
+    identities.set(valid.author, {
+      lastSeen: Math.max(time, activity?.lastSeen ?? 0),
+      lastWrite: valid.presence ? activity?.lastWrite : Math.max(time, activity?.lastWrite ?? 0)
+    })
     this.rooms.set(region, identities)
   }
 
-  snapshot(phase: ActivitySnapshot['phase']): ActivitySnapshot {
-    const rooms = Array.from(this.rooms, ([region, identities]) => ({
-      region,
-      authors: [...identities.values()].filter(Boolean).length,
-      identities: identities.size
-    }))
+  snapshot(phase: ActivitySnapshot['phase'], now: number): ActivitySnapshot {
+    const cutoff = now - ACTIVITY_WINDOW_SECONDS
+    const rooms: RoomActivity[] = []
+    for (const [region, identities] of this.rooms) {
+      let authors = 0
+      for (const [author, { lastSeen, lastWrite }] of identities) {
+        if (lastSeen < cutoff) identities.delete(author)
+        else if (lastWrite !== undefined && lastWrite >= cutoff) authors++
+      }
+      if (identities.size) rooms.push({ region, authors, identities: identities.size })
+      else this.rooms.delete(region)
+    }
     rooms.sort((a, b) => b.authors - a.authors || b.identities - a.identities || a.region.localeCompare(b.region))
     return { phase, reached: this.coverage.size, rooms }
   }

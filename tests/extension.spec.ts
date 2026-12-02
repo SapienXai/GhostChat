@@ -3926,13 +3926,15 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
   try {
     const now = Math.floor(Date.now() / 1000)
     const author = generateSecretKey()
-    const message = signNearby('6g', author, now, { text: 'Fixture', name: '', manual: true })
+    const message = signNearby('6g', author, now - 300, { text: 'Fixture', name: '', manual: true })
     await profile.worker.evaluate(
-      (events) => {
+      ({ events, refreshed }) => {
         const tracker = {
           created: 0,
           open: 0,
           published: 0,
+          refresh: false,
+          historyFilters: [] as { since: number; limit: number }[],
           regions: [] as string[],
           joinedRegions: [] as string[]
         }
@@ -3956,18 +3958,21 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
             if (type === 'EVENT') tracker.published++
             if (type !== 'REQ') return
             const regions = filter['#g'] as string[]
-            if (id === 'bitchat-activity') tracker.regions.push(...regions)
-            else if (id === 'bitchat-nearby') tracker.joinedRegions.push(...regions)
+            if (id === 'bitchat-activity') {
+              tracker.regions.push(...regions)
+              tracker.historyFilters.push({ since: filter.since, limit: filter.limit })
+            } else if (id === 'bitchat-nearby') tracker.joinedRegions.push(...regions)
             else return
             const response = (value: unknown) => {
               this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }))
             }
             queueMicrotask(() => {
-              response(['EOSE', id])
-              if (id !== 'bitchat-activity') return
-              for (const event of events) {
-                if (regions.includes(event.tags[0]![1]!)) response(['EVENT', id, event])
+              if (id === 'bitchat-activity') {
+                for (const event of tracker.refresh ? [refreshed] : events) {
+                  if (regions.includes(event.tags[0]![1]!)) response(['EVENT', id, event])
+                }
               }
+              response(['EOSE', id])
             })
           }
 
@@ -3979,13 +3984,16 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
         }
         Object.assign(globalThis, { activityTracker: tracker, WebSocket: FixtureSocket })
       },
-      [
-        message,
-        message,
-        signNearby('6g', author, now),
-        signNearby('gc', generateSecretKey(), now),
-        signNearby('gc', generateSecretKey(), now)
-      ]
+      {
+        events: [
+          message,
+          message,
+          signNearby('6g', author, now),
+          signNearby('gc', generateSecretKey(), now),
+          signNearby('gc', generateSecretKey(), now)
+        ],
+        refreshed: signNearby('6g', generateSecretKey(), now, { text: 'New writer', name: '', manual: true })
+      }
     )
     const tracker = () =>
       profile.worker.evaluate(() => {
@@ -3994,6 +4002,7 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
             created: number
             open: number
             published: number
+            historyFilters: { since: number; limit: number }[]
             regions: string[]
             joinedRegions: string[]
           }
@@ -4006,14 +4015,20 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     const first = await openNearbyFrame(profile.page)
     const list = first.getByRole('list', { name: 'Rooms by recent activity' })
     await expect(list.getByRole('button').first()).toContainText('São Paulo')
-    await expect(list.getByRole('button').first()).toContainText('1 recent writer')
-    await expect(list.getByRole('button')).toHaveCount(1)
-    await first.getByText('Quiet rooms', { exact: true }).click()
-    await expect(first.getByRole('list', { name: 'Quiet rooms' }).getByRole('button')).toContainText('London')
+    await expect(list.getByRole('button').first()).toContainText('1 writer · 1 identity seen')
+    await expect(list.getByRole('button')).toHaveCount(2)
+    await expect(list.getByRole('button', { name: /^London/ })).toContainText('0 writers · 2 identities seen')
     const afterStart = await tracker()
     expect(afterStart.open).toBeGreaterThan(0)
     expect(afterStart.created).toBeLessThanOrEqual(6)
     expect(afterStart.regions.every((region) => region.length === 2)).toBe(true)
+    expect(afterStart.historyFilters.length).toBeGreaterThan(0)
+    for (const filter of afterStart.historyFilters) {
+      expect(filter.since).toBeGreaterThanOrEqual(now - 600)
+      expect(filter.since).toBeLessThan(message.created_at)
+      expect(filter.limit).toBeGreaterThan(0)
+      expect(filter.limit).toBeLessThan(90)
+    }
 
     const secondPage = await profile.context.newPage()
     await openWidget(secondPage, 'activity-second')
@@ -4040,10 +4055,20 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     expect((await tracker()).created).toBe(afterStart.created)
     expect((await tracker()).open).toBe(0)
 
-    await reopened.getByRole('button', { name: 'Scan again' }).click()
+    await profile.worker.evaluate(() => {
+      const state = globalThis as typeof globalThis & { activityTracker: { refresh: boolean } }
+      state.activityTracker.refresh = true
+    })
+    const refresh = reopened.getByRole('button', { name: 'Scan again' })
+    await refresh.click()
     await expect(cachedRoom).toBeVisible()
     await expect(reopened.getByRole('status').filter({ hasText: 'Updating rooms' })).toBeVisible()
     await expect.poll(async () => (await tracker()).open).toBeGreaterThan(0)
+    await expect(cachedRoom).toContainText('2 writers · 2 identities seen')
+    await expect(reopened.getByRole('status').filter({ hasText: 'Updating rooms' })).toBeVisible()
+    await expect(refresh).toBeEnabled({ timeout: 12_000 })
+    await expect(reopened.getByRole('status').filter({ hasText: /Checked \d+ regions?/ })).toBeVisible()
+    expect((await tracker()).published).toBe(0)
     await reopened.getByRole('button', { name: 'Browse places', exact: true }).click()
     await expect.poll(async () => (await tracker()).open).toBe(0)
 

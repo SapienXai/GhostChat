@@ -2,16 +2,24 @@ import { browser, type Browser } from 'wxt/browser'
 import { RelayTransport } from '../decentralized/RelayTransport'
 import { seconds } from '../unified/protocol'
 import { NEARBY_CHAT, NEARBY_PRESENCE } from './adapter'
-import { ActivitySample, SCAN_DURATION_MS, selectActivityRelays, type ActivitySnapshot } from './activity'
+import {
+  ACTIVITY_WINDOW_SECONDS,
+  ActivitySample,
+  SCAN_DURATION_MS,
+  selectActivityRelays,
+  initialActivity,
+  type ActivitySnapshot
+} from './activity'
 import { isRegion } from './region'
 import { NEARBY_ACTIVITY_PORT } from './channel'
 import type { RelayDirectory } from './directory'
 import type { installNearbyFrameAccess } from './frameAccess'
 
 type Port = Browser.runtime.Port
-type CachedActivity = { observedAt: number; reached: number; rooms: ActivitySnapshot['rooms'] }
+type CachedActivity = { observedAt: number; reached: number; rooms: ActivitySnapshot['rooms']; sample?: ActivitySample }
 
-const SESSION_KEY = 'nearby:public-activity'
+const SESSION_KEY = 'nearby:public-activity-v2'
+const HISTORY_LIMIT = 72
 const FRESH_MS = 2 * 60_000
 const MAX_AGE_MS = 10 * 60_000
 const MAX_LOCAL_SAMPLES = 4
@@ -35,14 +43,15 @@ export function installNearbyActivity(
     return publicSample
   }
 
-  function cache(key: string, { reached, rooms }: ActivitySnapshot) {
+  function cache(key: string, { reached, rooms }: ActivitySnapshot, sample: ActivitySample) {
     const entry = { observedAt: Date.now(), reached, rooms }
+    const inMemory = { ...entry, sample }
     if (key) {
       localSamples.delete(key)
-      localSamples.set(key, entry)
+      localSamples.set(key, inMemory)
       if (localSamples.size > MAX_LOCAL_SAMPLES) localSamples.delete(localSamples.keys().next().value!)
     } else {
-      publicSample = Promise.resolve(entry)
+      publicSample = Promise.resolve(inMemory)
       void browser.storage.session.set({ [SESSION_KEY]: entry }).catch(() => {})
     }
   }
@@ -52,17 +61,22 @@ export function installNearbyActivity(
   }
 
   function start(key: string, first: Port, previous?: CachedActivity) {
-    const sample = new ActivitySample()
+    const sample = previous?.sample ?? new ActivitySample()
+    sample.beginScan()
     const relays: RelayTransport[] = []
     const viewers = new Set([first])
-    const interval = previous ? undefined : setInterval(() => broadcast(sample.snapshot('scanning')), 2_000)
+    const interval = setInterval(() => {
+      const snapshot = sample.snapshot('scanning', seconds())
+      const fallback = previous && !previous.sample && !snapshot.rooms.length
+      broadcast(fallback ? fromCache(previous, 'scanning') : { ...snapshot, cached: !!previous })
+    }, 1_000)
     const deadline = setTimeout(() => finish('complete'), SCAN_DURATION_MS)
     const current: Scan = {
       viewers,
       close() {
         if (scans.get(key) !== current) return
-        const partial = sample.snapshot('complete')
-        if (!previous && partial.rooms.length) cache(key, partial)
+        const partial = sample.snapshot('complete', seconds())
+        if (partial.rooms.length && partial.reached && (!previous || previous.sample)) cache(key, partial, sample)
         stop()
       }
     }
@@ -85,16 +99,21 @@ export function installNearbyActivity(
     }
     function finish(phase: 'complete' | 'error') {
       stop()
-      const snapshot = sample.snapshot(phase)
+      const snapshot = sample.snapshot(phase, seconds())
       if (phase === 'complete' && snapshot.reached) {
-        cache(key, snapshot)
-        broadcast(snapshot)
+        // A restarted worker only has aggregate counts. Keep them if the relays provide no new activity.
+        if (previous?.rooms.length && !previous.sample && !snapshot.rooms.length) {
+          broadcast(fromCache(previous, 'complete'))
+        } else {
+          cache(key, snapshot, sample)
+          broadcast(snapshot)
+        }
       } else {
         broadcast(previous ? fromCache(previous, 'error') : { ...snapshot, phase: 'error' })
       }
     }
     scans.set(key, current)
-    broadcast(previous ? fromCache(previous, 'scanning') : sample.snapshot('scanning'))
+    broadcast(previous ? fromCache(previous, 'scanning') : initialActivity)
     async function openRelays() {
       try {
         const directory = await loadDirectory()
@@ -112,7 +131,12 @@ export function installNearbyActivity(
           relays.push(transport)
           transport.subscribe(
             'bitchat-activity',
-            { kinds: [NEARBY_CHAT, NEARBY_PRESENCE], '#g': regions, limit: 0 },
+            {
+              kinds: [NEARBY_CHAT, NEARBY_PRESENCE],
+              '#g': regions,
+              since: seconds() - ACTIVITY_WINDOW_SECONDS,
+              limit: HISTORY_LIMIT
+            },
             (event) => sample.observe(event, subscribed, seconds())
           )
         }
@@ -141,7 +165,7 @@ export function installNearbyActivity(
         if (closed) return
         const key = input.metro ?? ''
         if (!allowed || (key !== '' && (!isRegion(key) || key.length !== 4))) {
-          port.postMessage(new ActivitySample().snapshot('error'))
+          port.postMessage({ ...initialActivity, phase: 'error' })
           return
         }
         const cached = await readCached(key)
@@ -154,7 +178,7 @@ export function installNearbyActivity(
           return
         }
         if (existing ? existing.viewers.size >= 8 : scans.size >= 2) {
-          port.postMessage(usable ? fromCache(usable, 'error') : new ActivitySample().snapshot('error'))
+          port.postMessage(usable ? fromCache(usable, 'error') : { ...initialActivity, phase: 'error' })
           return
         }
         if (existing) {

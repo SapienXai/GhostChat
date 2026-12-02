@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { NEARBY_CHAT, NEARBY_PRESENCE, readNearby, signNearby } from '../src/domain/nearby/adapter'
+import { activityPlaces, ActivitySample, selectActivityRelays } from '../src/domain/nearby/activity'
 import { selectNearbyRelays } from '../src/domain/nearby/directory'
 import { isRegion, regionAt, regionCenter } from '../src/domain/nearby/region'
 import { roomSecret } from '../src/domain/unified/protocol'
@@ -105,4 +106,40 @@ test('directory keeps nearby upstream overlap bounded and excludes private hosts
     ]),
     ['wss://a.example.com']
   )
+})
+
+test('Nearby room discovery bounds relay coverage and samples only curated wide channels', () => {
+  const directory = JSON.parse(readFileSync('public/nearby-relays.json', 'utf8'))
+  const plan = selectActivityRelays(directory)
+  assert.ok(plan.size <= 6 && plan.size > 1)
+  const reached = new Set(Array.from(plan.values()).flat())
+  assert.equal(activityPlaces.size, 8)
+  assert.ok(reached.size >= 7)
+  assert.ok(['6g', '9q', 'dr'].every((region) => reached.has(region)))
+  for (const [url, regions] of plan) {
+    assert.ok(regions.every((region) => region.length === 2 && selectNearbyRelays(region, directory).includes(url)))
+  }
+})
+
+test('Nearby activity ranks distinct chat writers above presence and ignores repeated or invalid events', () => {
+  const sample = new ActivitySample()
+  const subscribed = new Set(['6g', 'gc', 'dr'])
+  const message = signNearby('6g', secret, now, { text: 'Test', name: '', manual: true })
+  sample.reach(['dr'])
+  sample.observe(message, subscribed, now)
+  sample.observe(message, subscribed, now)
+  sample.observe(signNearby('6g', secret, now), subscribed, now)
+  sample.observe(signNearby('gc', secret, now), subscribed, now)
+  sample.observe(signNearby('gc', generateSecretKey(), now), subscribed, now)
+  sample.observe(signNearby('gc', secret, now - 151, { text: 'Expired', name: '', manual: true }), subscribed, now)
+  sample.observe({ ...message, content: 'Bad signature' }, subscribed, now)
+  sample.observe(signNearby('6gk', secret, now), subscribed, now)
+  assert.deepEqual(sample.snapshot('complete'), {
+    phase: 'complete',
+    reached: 3,
+    rooms: [
+      { region: '6g', authors: 1, identities: 1 },
+      { region: 'gc', authors: 0, identities: 2 }
+    ]
+  })
 })

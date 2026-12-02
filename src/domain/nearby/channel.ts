@@ -1,4 +1,5 @@
 export const NEARBY_PORT = 'ghostchat.nearby.v1'
+export const NEARBY_ACTIVITY_PORT = 'ghostchat.nearby.activity.v1'
 export const NEARBY_FRAME_READY = 'ghostchat.nearby.frame-ready'
 export const blockedKey = 'ghostchat.nearby.blocked.v1'
 

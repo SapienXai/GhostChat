@@ -1,5 +1,6 @@
 import { browser, type Browser } from 'wxt/browser'
 import {
+  ActivityIcon,
   ArrowLeftIcon,
   BanIcon,
   CornerDownLeftIcon,
@@ -39,6 +40,7 @@ import {
   savePlaces,
   type Place
 } from './region-picker'
+import { ActiveRooms } from './active-rooms'
 import '@/assets/styles/tailwind.css'
 
 type Selection = { region: string; label: string; manual: boolean }
@@ -54,6 +56,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
   const [mode, setMode] = useState<UserInfo['themeMode']>('system')
   const theme = useExtensionTheme(mode)
   const [place, setPlace] = useState<Place>()
+  const [showActivity, setShowActivity] = useState(false)
   const [preferences, setPreferences] = useState(initialPlaces)
   const [nickname, setNickname] = useState('')
   const [location, setLocation] = useState<string>()
@@ -479,6 +482,22 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                 </div>
               </form>
             </>
+          ) : showActivity ? (
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5 sm:px-5">
+              <ActiveRooms
+                frameToken={frameToken}
+                onBack={() => {
+                  setShowActivity(false)
+                  requestAnimationFrame(() => joinHeading.current?.focus())
+                }}
+                onSelect={(value) => {
+                  setShowActivity(false)
+                  setPlace(value)
+                  setScale(2)
+                  setError('')
+                }}
+              />
+            </div>
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3.5 sm:px-5">
               <div className="mb-3 flex items-start gap-2.5">
@@ -493,6 +512,20 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                     {area ? 'Choose an area for public chat.' : 'Find public chats by city or region.'}
                   </p>
                 </div>
+                {!area && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="gc-rail-button ml-auto shrink-0 self-center px-2"
+                    disabled={locating}
+                    onClick={(event) => {
+                      if (event.nativeEvent.isTrusted) setShowActivity(true)
+                    }}
+                  >
+                    <ActivityIcon className="size-4" aria-hidden="true" /> Active rooms
+                  </Button>
+                )}
               </div>
               {!area ? (
                 <RegionPicker

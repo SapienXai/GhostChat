@@ -8,6 +8,7 @@ import { NEARBY_PORT, type NearbyInput, type NearbyOutput } from './channel'
 import { selectNearbyRelays, type RelayDirectory } from './directory'
 import { isRegion } from './region'
 import { installNearbyFrameAccess } from './frameAccess'
+import { installNearbyActivity } from './activity-background'
 
 type Port = Browser.runtime.Port
 type Pending = { event: Event; expires: number }
@@ -209,6 +210,14 @@ export function installNearby() {
   let room: NearbyRoom | undefined
   let waiting = false
   let directory: RelayDirectory | undefined
+  async function loadDirectory() {
+    if (directory) return directory
+    const response = await fetch(browser.runtime.getURL('/nearby-relays.json'))
+    if (!response.ok) throw new Error('Nearby directory unavailable')
+    directory = (await response.json()) as RelayDirectory
+    return directory
+  }
+  installNearbyActivity(authorize, loadDirectory)
 
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== NEARBY_PORT) return
@@ -250,8 +259,7 @@ export function installNearby() {
       if (!room) {
         waiting = true
         try {
-          directory ??= await fetch(browser.runtime.getURL('/nearby-relays.json')).then((response) => response.json())
-          const urls = selectNearbyRelays(input.region, directory!)
+          const urls = selectNearbyRelays(input.region, await loadDirectory())
           if (!urls.length) throw new Error('Nearby directory is empty')
           if (closed) return
           const secret = await openIdentity('bitchat-nearby:' + input.region)

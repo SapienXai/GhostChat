@@ -4032,6 +4032,21 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     await expect.poll(async () => (await tracker()).open).toBe(0)
     expect((await tracker()).published).toBe(0)
 
+    await secondPage.getByRole('tab', { name: 'Website', exact: true }).click()
+    const reopened = await openNearbyFrame(secondPage)
+    const cachedRoom = reopened.getByRole('list', { name: 'Rooms by recent activity' }).getByRole('button').first()
+    await expect(cachedRoom).toContainText('São Paulo')
+    await expect(reopened.getByRole('status').filter({ hasText: 'Showing recent scan' })).toBeVisible()
+    expect((await tracker()).created).toBe(afterStart.created)
+    expect((await tracker()).open).toBe(0)
+
+    await reopened.getByRole('button', { name: 'Scan again' }).click()
+    await expect(cachedRoom).toBeVisible()
+    await expect(reopened.getByRole('status').filter({ hasText: 'Updating rooms' })).toBeVisible()
+    await expect.poll(async () => (await tracker()).open).toBeGreaterThan(0)
+    await reopened.getByRole('button', { name: 'Browse places', exact: true }).click()
+    await expect.poll(async () => (await tracker()).open).toBe(0)
+
     await first.getByRole('checkbox', { name: /I understand that joining shares/ }).check()
     await first.getByRole('button', { name: 'Join Nearby' }).click()
     await expect(first.getByText('Connected', { exact: true })).toBeVisible()

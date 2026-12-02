@@ -27,6 +27,7 @@ export type ActivitySnapshot = {
   phase: 'scanning' | 'complete' | 'error'
   reached: number
   rooms: RoomActivity[]
+  cached?: boolean
 }
 
 export const initialActivity: ActivitySnapshot = { phase: 'scanning', reached: 0, rooms: [] }

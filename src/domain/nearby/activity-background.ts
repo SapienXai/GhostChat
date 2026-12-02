@@ -9,6 +9,12 @@ import type { RelayDirectory } from './directory'
 import type { installNearbyFrameAccess } from './frameAccess'
 
 type Port = Browser.runtime.Port
+type CachedActivity = { observedAt: number; reached: number; rooms: ActivitySnapshot['rooms'] }
+
+const SESSION_KEY = 'nearby:public-activity'
+const FRESH_MS = 2 * 60_000
+const MAX_AGE_MS = 10 * 60_000
+const MAX_LOCAL_SAMPLES = 4
 
 export function installNearbyActivity(
   authorize: ReturnType<typeof installNearbyFrameAccess>,
@@ -16,21 +22,55 @@ export function installNearbyActivity(
 ) {
   type Scan = { viewers: Set<Port>; close: () => void; last?: ActivitySnapshot }
   const scans = new Map<string, Scan>()
+  const localSamples = new Map<string, CachedActivity>()
+  // Only the public, location-independent aggregate survives a worker restart.
+  let publicSample: Promise<CachedActivity | undefined> | undefined
 
-  function start(key: string, first: Port) {
+  function readCached(key: string) {
+    if (key) return Promise.resolve(localSamples.get(key))
+    publicSample ??= browser.storage.session
+      .get(SESSION_KEY)
+      .then((values) => values[SESSION_KEY] as CachedActivity | undefined)
+      .catch(() => undefined)
+    return publicSample
+  }
+
+  function cache(key: string, { reached, rooms }: ActivitySnapshot) {
+    const entry = { observedAt: Date.now(), reached, rooms }
+    if (key) {
+      localSamples.delete(key)
+      localSamples.set(key, entry)
+      if (localSamples.size > MAX_LOCAL_SAMPLES) localSamples.delete(localSamples.keys().next().value!)
+    } else {
+      publicSample = Promise.resolve(entry)
+      void browser.storage.session.set({ [SESSION_KEY]: entry }).catch(() => {})
+    }
+  }
+
+  function fromCache({ reached, rooms }: CachedActivity, phase: ActivitySnapshot['phase']): ActivitySnapshot {
+    return { phase, reached, rooms, cached: true }
+  }
+
+  function start(key: string, first: Port, previous?: CachedActivity) {
     const sample = new ActivitySample()
     const relays: RelayTransport[] = []
     const viewers = new Set([first])
-    const interval = setInterval(() => broadcast(sample.snapshot('scanning')), 2_000)
+    const interval = previous ? undefined : setInterval(() => broadcast(sample.snapshot('scanning')), 2_000)
     const deadline = setTimeout(() => finish('complete'), SCAN_DURATION_MS)
     const current: Scan = {
       viewers,
       close() {
-        clearInterval(interval)
-        clearTimeout(deadline)
-        relays.forEach((relay) => relay.close())
-        scans.delete(key)
+        if (scans.get(key) !== current) return
+        const partial = sample.snapshot('complete')
+        if (!previous && partial.rooms.length) cache(key, partial)
+        stop()
       }
+    }
+    function stop() {
+      clearInterval(interval)
+      clearTimeout(deadline)
+      scans.delete(key)
+      relays.forEach((relay) => relay.close())
     }
     function broadcast(snapshot: ActivitySnapshot) {
       current.last = snapshot
@@ -41,14 +81,20 @@ export function installNearbyActivity(
           viewers.delete(viewer)
         }
       }
-      if (!viewers.size && scans.get(key) === current) current.close()
+      if (!viewers.size) current.close()
     }
     function finish(phase: 'complete' | 'error') {
-      current.close()
-      broadcast(sample.snapshot(phase))
+      stop()
+      const snapshot = sample.snapshot(phase)
+      if (phase === 'complete' && snapshot.reached) {
+        cache(key, snapshot)
+        broadcast(snapshot)
+      } else {
+        broadcast(previous ? fromCache(previous, 'error') : { ...snapshot, phase: 'error' })
+      }
     }
     scans.set(key, current)
-    broadcast(sample.snapshot('scanning'))
+    broadcast(previous ? fromCache(previous, 'scanning') : sample.snapshot('scanning'))
     async function openRelays() {
       try {
         const directory = await loadDirectory()
@@ -85,31 +131,40 @@ export function installNearbyActivity(
     let attached: Scan | undefined
     port.onDisconnect.addListener(() => {
       closed = true
-      if (attached?.viewers.delete(port) && !attached.viewers.size && [...scans.values()].includes(attached))
-        attached.close()
+      if (attached?.viewers.delete(port) && !attached.viewers.size) attached.close()
     })
-    port.onMessage.addListener(async (input: { type?: unknown; frameToken?: string; metro?: string } | undefined) => {
-      if (closed || requested || input?.type !== 'scan') return
-      requested = true
-      const allowed = await authorize(port.sender, input.frameToken).catch(() => false)
-      if (closed) return
-      const key = input.metro ?? ''
-      const existing = scans.get(key)
-      if (
-        !allowed ||
-        (key && (!isRegion(key) || key.length !== 4)) ||
-        (existing ? existing.viewers.size >= 8 : scans.size >= 2)
-      ) {
-        port.postMessage(new ActivitySample().snapshot('error'))
-        return
+    port.onMessage.addListener(
+      async (input: { type?: unknown; frameToken?: string; metro?: string; force?: unknown } | undefined) => {
+        if (closed || requested || input?.type !== 'scan') return
+        requested = true
+        const allowed = await authorize(port.sender, input.frameToken).catch(() => false)
+        if (closed) return
+        const key = input.metro ?? ''
+        if (!allowed || (key !== '' && (!isRegion(key) || key.length !== 4))) {
+          port.postMessage(new ActivitySample().snapshot('error'))
+          return
+        }
+        const cached = await readCached(key)
+        if (closed) return
+        const age = cached ? Date.now() - cached.observedAt : Infinity
+        const usable = age >= 0 && age < MAX_AGE_MS ? cached : undefined
+        const existing = scans.get(key)
+        if (!existing && usable && age < FRESH_MS && input.force !== true) {
+          port.postMessage(fromCache(usable, 'complete'))
+          return
+        }
+        if (existing ? existing.viewers.size >= 8 : scans.size >= 2) {
+          port.postMessage(usable ? fromCache(usable, 'error') : new ActivitySample().snapshot('error'))
+          return
+        }
+        if (existing) {
+          attached = existing
+          existing.viewers.add(port)
+          if (existing.last) port.postMessage(existing.last)
+        } else {
+          attached = start(key, port, usable)
+        }
       }
-      if (existing) {
-        attached = existing
-        existing.viewers.add(port)
-        if (existing.last) port.postMessage(existing.last)
-      } else {
-        attached = start(key, port)
-      }
-    })
+    )
   })
 }

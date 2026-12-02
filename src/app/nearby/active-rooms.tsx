@@ -34,6 +34,7 @@ export function ActiveRooms({
   const [sample, setSample] = useState(initialActivity)
   const [heldOrder, setHeldOrder] = useState<string[]>([])
   const results = useRef<HTMLDivElement>(null)
+  const refreshRequested = useRef(false)
   const local = localActivityRegions(metro)
   const scanning = sample.phase === 'scanning'
   const rooms = heldOrder.length
@@ -51,6 +52,8 @@ export function ActiveRooms({
 
   useEffect(() => {
     let finished = false
+    const force = refreshRequested.current
+    refreshRequested.current = false
     const port = browser.runtime.connect({ name: NEARBY_ACTIVITY_PORT })
     const keepalive = setInterval(() => port.postMessage({ type: 'keepalive' }), 20_000)
     port.onMessage.addListener((next: ActivitySnapshot) => {
@@ -63,9 +66,9 @@ export function ActiveRooms({
     })
     port.onDisconnect.addListener(() => {
       clearInterval(keepalive)
-      if (!finished) setSample((current) => ({ ...current, phase: 'error' }))
+      if (!finished) setSample((current) => ({ ...current, phase: 'error', cached: current.rooms.length > 0 }))
     })
-    port.postMessage({ type: 'scan', frameToken, metro })
+    port.postMessage({ type: 'scan', frameToken, metro, force })
     return () => {
       finished = true
       clearInterval(keepalive)
@@ -133,8 +136,8 @@ export function ActiveRooms({
           aria-disabled={scanning}
           onClick={(event) => {
             if (scanning || !event.nativeEvent.isTrusted) return
-            setSample(initialActivity)
-            setHeldOrder([])
+            setSample((current) => ({ ...current, phase: 'scanning', cached: true }))
+            refreshRequested.current = true
             setAttempt((count) => count + 1)
           }}
         >
@@ -224,11 +227,13 @@ export function ActiveRooms({
         )}
       </div>
       <p role="status" className="gc-muted mt-3 text-[11px]">
-        {scanning
-          ? 'Checking public rooms…'
-          : sample.reached
-            ? `Checked ${sample.reached} ${sample.reached === 1 ? 'region' : 'regions'}`
-            : ''}
+        {sample.cached && sample.phase === 'error' && 'Couldn’t update · showing last scan'}
+        {sample.cached && sample.phase === 'complete' && 'Showing recent scan'}
+        {scanning && (sample.cached ? 'Updating rooms…' : 'Checking public rooms…')}
+        {!scanning &&
+          !sample.cached &&
+          sample.reached > 0 &&
+          `Checked ${sample.reached} ${sample.reached === 1 ? 'region' : 'regions'}`}
       </p>
     </section>
   )

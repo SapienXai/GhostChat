@@ -50,9 +50,15 @@ export default defineConfig({
       edge: { ...common },
       firefox: {
         ...common,
+        incognito: 'not_allowed',
         browser_specific_settings: {
           gecko: {
-            id: 'ghostchat@sapienx.app'
+            id: 'ghostchat@sapienx.app',
+            strict_min_version: '140.0',
+            data_collection_permissions: {
+              required: ['browsingActivity', 'personalCommunications', 'personallyIdentifyingInfo'],
+              optional: ['locationInfo']
+            }
           }
         }
       }

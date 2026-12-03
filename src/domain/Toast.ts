@@ -26,7 +26,9 @@ const ToastDomain = Remesh.domain({
               'connection is not established yet',
               'chat room closed unexpectedly',
               'virtual room closed unexpectedly',
-              'reconnecting after room-close'
+              'reconnecting after room-close',
+              // The room header already shows the ongoing automatic recovery.
+              'signaling unavailable. reconnecting'
             ]
             return !silentErrorPatterns.some((pattern) => message.includes(pattern))
           }),

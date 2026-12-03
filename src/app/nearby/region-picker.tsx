@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser'
 import { ChevronRightIcon, MapPinIcon, SearchIcon, StarIcon } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { cities } from '@/domain/nearby/region'
+import { cities, regionAt, scales } from '@/domain/nearby/region'
 import { cn } from '@/utils'
 
 export type Place = [city: string, country: string, latitude: number, longitude: number]
@@ -41,16 +41,8 @@ export function savePlaces(value: PlacePreferences) {
   return browser.storage.local.set({ [storageKey]: value })
 }
 
-export function RegionPicker({
-  preferences,
-  onPlace
-}: {
-  preferences: PlacePreferences
-  onPlace: (place: Place) => void
-}) {
+export function useNearbyPlaces() {
   const [places, setPlaces] = useState(starterPlaces)
-  const [search, setSearch] = useState('')
-  const terms = normalize(search.trim()).split(/\s+/).filter(Boolean)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -65,6 +57,38 @@ export function RegionPicker({
     void load()
     return () => controller.abort()
   }, [])
+
+  return places
+}
+
+export function placesByRegion(places: Place[]) {
+  const matches = new Map<string, Place>()
+  for (const place of [...starterPlaces, ...places]) {
+    const hash = regionAt(place[2], place[3])
+    if (!hash) continue
+    for (const { length } of scales) {
+      const region = hash.slice(0, length)
+      if (!matches.has(region)) matches.set(region, place)
+    }
+  }
+  return matches
+}
+
+export function activityRoomLabel(region: string, place?: Place) {
+  return place ? placeLabel(place) : `Area ${region.toUpperCase()}`
+}
+
+export function RegionPicker({
+  places,
+  preferences,
+  onPlace
+}: {
+  places: Place[]
+  preferences: PlacePreferences
+  onPlace: (place: Place) => void
+}) {
+  const [search, setSearch] = useState('')
+  const terms = normalize(search.trim()).split(/\s+/).filter(Boolean)
 
   const byLabel = useMemo(() => new Map(places.map((place) => [placeLabel(place), place])), [places])
   const shortcuts = [...new Set([...preferences.favorites, ...preferences.recent])]

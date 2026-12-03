@@ -4,17 +4,19 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   ACTIVITY_WINDOW_SECONDS,
-  activityPlaces,
   initialActivity,
   localActivityRegions,
   type ActivitySnapshot,
   type RoomActivity
 } from '@/domain/nearby/activity'
 import { NEARBY_ACTIVITY_PORT } from '@/domain/nearby/channel'
+import { scales } from '@/domain/nearby/region'
+import { activityRoomLabel, type Place } from './region-picker'
 
 export function ActiveRooms({
   frameToken,
   metro,
+  places,
   locationPending,
   locationError,
   onBrowse,
@@ -24,6 +26,7 @@ export function ActiveRooms({
 }: {
   frameToken?: string
   metro?: string
+  places: ReadonlyMap<string, Place>
   locationPending: boolean
   locationError?: string
   onBrowse: () => void
@@ -33,24 +36,18 @@ export function ActiveRooms({
 }) {
   const [attempt, setAttempt] = useState(0)
   const [sample, setSample] = useState(initialActivity)
-  const [heldOrder, setHeldOrder] = useState<string[]>([])
+  const [heldRooms, setHeldRooms] = useState<RoomActivity[]>()
   const results = useRef<HTMLDivElement>(null)
   const refreshRequested = useRef(false)
   const local = localActivityRegions(metro)
   const scanning = sample.phase === 'scanning'
   const listening = sample.phase === 'listening'
   const checking = scanning || listening
-  const rooms = heldOrder.length
-    ? [...sample.rooms].sort((a, b) => {
-        const order = (region: string) => {
-          const index = heldOrder.indexOf(region)
-          return index === -1 ? heldOrder.length : index
-        }
-        return order(a.region) - order(b.region)
-      })
-    : sample.rooms
+  const rooms = heldRooms ?? sample.rooms
   const near = rooms.filter(({ region }) => local.includes(region))
-  const active = rooms.filter(({ region }) => !local.includes(region))
+  const elsewhere = rooms.filter(({ region }) => !local.includes(region))
+  const conversations = elsewhere.filter(({ authors }) => authors > 0)
+  const checkIns = elsewhere.filter(({ authors }) => authors === 0)
 
   useEffect(() => {
     let finished = false
@@ -78,8 +75,12 @@ export function ActiveRooms({
     }
   }, [frameToken, attempt, metro])
 
-  function releaseOrder() {
-    if (!results.current?.matches(':hover, :focus-within')) setHeldOrder([])
+  function holdRooms() {
+    if (sample.rooms.length) setHeldRooms((current) => current ?? sample.rooms)
+  }
+
+  function releaseRooms() {
+    if (!results.current?.matches(':hover, :focus-within')) setHeldRooms(undefined)
   }
 
   function renderRooms(items: RoomActivity[], label: string) {
@@ -88,8 +89,12 @@ export function ActiveRooms({
         {items.map(({ region, authors, identities }) => {
           const isLocal = local.includes(region)
           const name =
-            region === metro ? 'Your local area' : isLocal ? 'Your wider area' : activityPlaces.get(region)?.[0]
-          if (!name) return null
+            region === metro
+              ? 'Your local area'
+              : isLocal
+                ? 'Your wider area'
+                : activityRoomLabel(region, places.get(region))
+          const scale = scales.find(({ length }) => length === region.length)?.label
           return (
             <li key={region}>
               <Button
@@ -111,8 +116,8 @@ export function ActiveRooms({
                 <span className="grid min-w-0 flex-1 gap-0.5">
                   <span className="text-[13px] font-semibold leading-tight text-[var(--gc-ink)]">{name}</span>
                   <span className="gc-muted text-[11px]">
-                    {authors} {authors === 1 ? 'writer' : 'writers'} · {identities}{' '}
-                    {identities === 1 ? 'identity' : 'identities'} seen
+                    {scale} · {authors ? `${authors} ${authors === 1 ? 'writer' : 'writers'}` : 'Check-ins'} ·{' '}
+                    {identities} {identities === 1 ? 'identity' : 'identities'} seen
                   </span>
                 </span>
                 <ChevronRightIcon className="gc-muted size-4" aria-hidden="true" />
@@ -132,7 +137,7 @@ export function ActiveRooms({
             Active rooms
           </h1>
           <p className="gc-muted mt-1 text-xs">
-            Writers and identities seen in the last {ACTIVITY_WINDOW_SECONDS / 60} minutes.
+            Public room activity observed in the last {ACTIVITY_WINDOW_SECONDS / 60} minutes.
           </p>
         </div>
         <Button
@@ -191,10 +196,10 @@ export function ActiveRooms({
       <div
         className="mt-4"
         ref={results}
-        onPointerEnter={() => setHeldOrder(rooms.map(({ region }) => region))}
-        onPointerLeave={releaseOrder}
-        onFocusCapture={() => setHeldOrder(rooms.map(({ region }) => region))}
-        onBlurCapture={() => requestAnimationFrame(releaseOrder)}
+        onPointerEnter={holdRooms}
+        onPointerLeave={releaseRooms}
+        onFocusCapture={holdRooms}
+        onBlurCapture={() => requestAnimationFrame(releaseRooms)}
       >
         {metro && (
           <section className="mb-4 border-b border-[var(--gc-line)] pb-3">
@@ -219,9 +224,27 @@ export function ActiveRooms({
             </Button>
           </section>
         )}
-        {metro && active.length > 0 && <h2 className="mb-1 text-xs font-semibold">Active elsewhere</h2>}
-        {active.length > 0 && renderRooms(active, 'Rooms by recent activity')}
-        {!active.length && !near.length && (
+        {elsewhere.length > 0 && (
+          <section aria-labelledby="nearby-conversations">
+            <h2 id="nearby-conversations" className="mb-1 text-xs font-semibold">
+              Conversations
+            </h2>
+            {conversations.length > 0 ? (
+              renderRooms(conversations, 'Rooms with recent messages')
+            ) : (
+              <p className="gc-muted py-2 text-xs">No recent messages observed.</p>
+            )}
+          </section>
+        )}
+        {checkIns.length > 0 && (
+          <section aria-labelledby="nearby-check-ins" className="mt-4 border-t border-[var(--gc-line)] pt-3">
+            <h2 id="nearby-check-ins" className="mb-1 text-xs font-semibold">
+              Recent check-ins
+            </h2>
+            {renderRooms(checkIns, 'Rooms with recent check-ins')}
+          </section>
+        )}
+        {!elsewhere.length && !near.length && (
           <div className="rounded-xl border border-[var(--gc-line)] px-3 py-4">
             <p className="text-sm font-semibold">
               {checking
@@ -248,7 +271,7 @@ export function ActiveRooms({
         {sample.phase === 'complete' &&
           !sample.cached &&
           sample.reached > 0 &&
-          `Checked ${sample.reached} ${sample.reached === 1 ? 'region' : 'regions'}`}
+          `Checked ${sample.reached} ${sample.reached === 1 ? 'relay' : 'relays'}`}
       </p>
     </section>
   )

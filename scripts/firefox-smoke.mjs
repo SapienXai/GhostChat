@@ -72,9 +72,9 @@ async function openFirefox(label) {
   const frame = fixture.page.frame({ url: widgetUrl })
   await expect(frame.getByRole('heading', { name: 'Active rooms', exact: true })).toBeVisible()
   if (label === 'a' && process.env.GHOSTCHAT_FIREFOX_ACTIVITY === '1') {
-    const rooms = frame.getByRole('list', { name: 'Rooms by recent activity' })
-    await expect(rooms).toBeVisible({ timeout: 75_000 })
-    console.log('FIREFOX_NEARBY_ACTIVITY', JSON.stringify(await rooms.getByRole('button').allTextContents()))
+    const rooms = frame.getByRole('list', { name: /Rooms with recent (messages|check-ins)/ }).getByRole('button')
+    await expect(rooms.first()).toBeVisible({ timeout: 75_000 })
+    console.log('FIREFOX_NEARBY_ACTIVITY', JSON.stringify(await rooms.allTextContents()))
   }
   await frame.getByRole('button', { name: 'Browse places', exact: true }).click()
   await frame.getByRole('searchbox', { name: 'Find a place' }).fill('Istanbul')

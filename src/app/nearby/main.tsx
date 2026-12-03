@@ -8,7 +8,7 @@ import {
   StarIcon,
   VolumeXIcon
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import MessageInput from '../content/components/message-input'
 import MessageItem from '../content/components/message-item'
@@ -25,26 +25,28 @@ import {
 } from '@/domain/nearby/channel'
 import { EVENT } from '@/constants/event'
 import { messenger } from '@/messenger'
-import { activityPlaces } from '@/domain/nearby/activity'
 import { NEARBY_LOCATION_PORT, type LocationResult } from '@/domain/nearby/location'
-import { regionAt, scales } from '@/domain/nearby/region'
+import { isRegion, regionAt, scales } from '@/domain/nearby/region'
 import { USER_INFO_STORAGE_KEY } from '@/constants/config'
 import type { UserInfo } from '@/domain/UserInfo'
 import useExtensionTheme from '@/hooks/useExtensionTheme'
 import { cn } from '@/utils'
 import {
   initialPlaces,
+  activityRoomLabel,
   nearbyField,
   placeLabel,
+  placesByRegion,
   readPlaces,
   RegionPicker,
   savePlaces,
+  useNearbyPlaces,
   type Place
 } from './region-picker'
 import { ActiveRooms } from './active-rooms'
 import '@/assets/styles/tailwind.css'
 
-type Selection = { region: string; area: string; label: string; place?: Place }
+type Selection = { region: string; area: string; label: string; manual: boolean; place?: Place }
 const wideRegionLength = scales[0].length
 const initialStatus = { connected: 0, observed: 0, offline: false, unavailable: false }
 
@@ -62,6 +64,8 @@ function Nearby({ frameToken }: { frameToken?: string }) {
   const [locationError, setLocationError] = useState<string>()
   const cancelLocation = useRef<(() => void) | undefined>(undefined)
   const [preferences, setPreferences] = useState(initialPlaces)
+  const places = useNearbyPlaces()
+  const regionPlaces = useMemo(() => placesByRegion(places), [places])
   const [nickname, setNickname] = useState('')
   const [locating, setLocating] = useState(false)
   const [room, setRoom] = useState<Selection>()
@@ -256,19 +260,18 @@ function Nearby({ frameToken }: { frameToken?: string }) {
 
   function choosePlace(place: Place) {
     const area = regionAt(place[2], place[3])
-    if (area) joinRoom({ area, region: area.slice(0, wideRegionLength), label: placeLabel(place), place })
+    if (area) joinRoom({ area, region: area.slice(0, wideRegionLength), label: placeLabel(place), place, manual: true })
   }
 
   function chooseActivity(region: string) {
+    if (!isRegion(region)) return
     if (nearbyArea && nearbyArea.startsWith(region)) {
-      joinRoom({ region, area: nearbyArea, label: 'Around your location' })
+      joinRoom({ region, area: nearbyArea, label: 'Around your location', manual: false })
       return
     }
-    const preset = activityPlaces.get(region)
-    if (!preset) return
-    const [name, lat, lon] = preset
-    const [city, country = city!] = name.split(', ')
-    choosePlace([city!, country, lat, lon])
+    const place = regionPlaces.get(region)
+    const area = place ? (regionAt(place[2], place[3]) ?? region) : region
+    joinRoom({ region, area, label: activityRoomLabel(region, place), place, manual: true })
   }
 
   function leaveRoom(browse = false) {
@@ -294,7 +297,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
     portRef.current.postMessage({
       type: 'publish',
       text: draft.trim(),
-      manual: Boolean(room.place),
+      manual: room.manual,
       name: nickname.trim()
     })
   }
@@ -572,6 +575,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                 key={nearbyArea?.slice(0, 4) ?? 'global'}
                 frameToken={frameToken}
                 metro={nearbyArea?.slice(0, 4)}
+                places={regionPlaces}
                 locationPending={locating}
                 locationError={locationError}
                 onBrowse={() => {
@@ -608,7 +612,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                 Choose a city to join its wide region. Public servers can see the area and your IP. Anyone can join, and
                 posts may be kept.
               </p>
-              <RegionPicker preferences={preferences} onPlace={choosePlace} />
+              <RegionPicker places={places} preferences={preferences} onPlace={choosePlace} />
             </div>
           )}
           {lastAction && (

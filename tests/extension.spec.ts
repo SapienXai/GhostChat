@@ -7,7 +7,7 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { generateSecretKey } from 'nostr-tools/pure'
-import { signNearby } from '../src/domain/nearby/adapter'
+import { NEARBY_CHAT, NEARBY_PRESENCE, signNearby } from '../src/domain/nearby/adapter'
 import { fixtureUsesPackagedSignaling, startSignaling } from './signaling-fixture'
 
 const extension = resolve(process.env.GHOSTCHAT_EXTENSION_DIR ?? '.output/e2e/chrome-mv3')
@@ -3987,7 +3987,7 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
           open: 0,
           published: 0,
           refresh: false,
-          historyFilters: [] as { since: number; limit: number }[],
+          historyFilters: [] as { since: number; limit: number; kinds: number[] }[],
           regions: [] as string[],
           joinedRegions: [] as string[]
         }
@@ -4012,23 +4012,26 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
             const [type, id, filter] = JSON.parse(raw)
             if (type === 'EVENT') tracker.published++
             if (type !== 'REQ') return
-            const regions = filter['#g'] as string[]
-            if (id === 'bitchat-activity') {
-              tracker.regions.push(...regions)
-              tracker.historyFilters.push({ since: filter.since, limit: filter.limit })
-            } else if (id === 'bitchat-nearby') tracker.joinedRegions.push(...regions)
+            const regions = filter['#g'] as string[] | undefined
+            const isActivity = id.startsWith('bitchat-activity-')
+            if (isActivity) {
+              tracker.regions.push(...(regions ?? []))
+              tracker.historyFilters.push({ since: filter.since, limit: filter.limit, kinds: filter.kinds })
+            } else if (id === 'bitchat-nearby') tracker.joinedRegions.push(...(regions ?? []))
             else return
             const response = (value: unknown) => {
               this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }))
             }
-            if (id === 'bitchat-activity' && regions.includes('6g')) {
+            if (isActivity && filter.kinds.includes(late.kind) && (!regions || regions.includes('6g'))) {
               this.liveSubscriber = response
               liveSubscribers.add(response)
             }
             queueMicrotask(() => {
-              if (id === 'bitchat-activity') {
+              if (isActivity) {
                 for (const event of tracker.refresh ? [refreshed] : events) {
-                  if (regions.includes(event.tags[0]![1]!)) response(['EVENT', id, event])
+                  if (filter.kinds.includes(event.kind) && (!regions || regions.includes(event.tags[0]![1]!))) {
+                    response(['EVENT', id, event])
+                  }
                 }
               }
               response(['EOSE', id])
@@ -4046,8 +4049,8 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
           activityTracker: tracker,
           emitLateNearbyMessage() {
             for (const receive of liveSubscribers) {
-              receive(['EVENT', 'bitchat-activity', late])
-              receive(['EVENT', 'bitchat-activity', late])
+              receive(['EVENT', `bitchat-activity-${late.kind}`, late])
+              receive(['EVENT', `bitchat-activity-${late.kind}`, late])
             }
           },
           WebSocket: FixtureSocket
@@ -4058,6 +4061,7 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
           message,
           message,
           signNearby('6g', author, now),
+          signNearby('6gyf', author, now, { text: 'Metro conversation', name: '', manual: true }),
           signNearby('gc', generateSecretKey(), now),
           signNearby('gc', generateSecretKey(), now)
         ],
@@ -4072,7 +4076,7 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
             created: number
             open: number
             published: number
-            historyFilters: { since: number; limit: number }[]
+            historyFilters: { since: number; limit: number; kinds: number[] }[]
             regions: string[]
             joinedRegions: string[]
           }
@@ -4083,27 +4087,33 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
     await openWidget(profile.page, 'activity-first')
     expect((await tracker()).created).toBe(0)
     const first = await openNearbyFrame(profile.page)
-    const list = first.getByRole('list', { name: 'Rooms by recent activity' })
+    const list = first.getByRole('list', { name: 'Rooms with recent messages' })
     await expect(list.getByRole('button').first()).toContainText('São Paulo')
     await expect(list.getByRole('button').first()).toContainText('1 writer · 1 identity seen')
     await expect(list.getByRole('button')).toHaveCount(2)
-    await expect(list.getByRole('button', { name: /^London/ })).toContainText('0 writers · 2 identities seen')
+    const checkIns = first.getByRole('list', { name: 'Rooms with recent check-ins' })
+    await expect(checkIns.getByRole('button', { name: /^London/ })).toContainText('Check-ins · 2 identities seen')
+    await expect(list.getByRole('button', { name: /São Paulo.*Metro area/ })).toBeVisible()
     const afterStart = await tracker()
     expect(afterStart.open).toBeGreaterThan(0)
     expect(afterStart.created).toBeLessThanOrEqual(6)
-    expect(afterStart.regions.every((region) => region.length === 2)).toBe(true)
+    expect(afterStart.regions).toEqual([])
     expect(afterStart.historyFilters.length).toBeGreaterThan(0)
+    expect(new Set(afterStart.historyFilters.flatMap(({ kinds }) => kinds))).toEqual(
+      new Set([NEARBY_CHAT, NEARBY_PRESENCE])
+    )
     for (const filter of afterStart.historyFilters) {
       expect(filter.since).toBeGreaterThanOrEqual(now - 600)
       expect(filter.since).toBeLessThan(message.created_at)
       expect(filter.limit).toBeGreaterThan(0)
-      expect(filter.limit).toBeLessThan(90)
+      expect(filter.limit).toBeLessThan(45)
+      expect(filter.kinds).toHaveLength(1)
     }
 
     const secondPage = await profile.context.newPage()
     await openWidget(secondPage, 'activity-second')
     const second = await openNearbyFrame(secondPage)
-    await expect(second.getByRole('list', { name: 'Rooms by recent activity' })).toBeVisible()
+    await expect(second.getByRole('list', { name: 'Rooms with recent messages' })).toBeVisible()
     expect((await tracker()).created).toBe(afterStart.created)
 
     await profile.page.getByRole('tab', { name: 'Website', exact: true }).click()
@@ -4116,7 +4126,7 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
 
     await secondPage.getByRole('tab', { name: 'Website', exact: true }).click()
     const reopened = await openNearbyFrame(secondPage)
-    const cachedRoom = reopened.getByRole('list', { name: 'Rooms by recent activity' }).getByRole('button').first()
+    const cachedRoom = reopened.getByRole('list', { name: 'Rooms with recent messages' }).getByRole('button').first()
     await expect(cachedRoom).toContainText('São Paulo')
     await expect(reopened.getByRole('status').filter({ hasText: 'Showing recent scan' })).toBeVisible()
     expect((await tracker()).created).toBe(afterStart.created)
@@ -4146,15 +4156,17 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
     await expect.poll(async () => (await tracker()).open).toBe(0)
 
     const selecting = await openNearbyFrame(profile.page)
-    const ranked = selecting.getByRole('list', { name: 'Rooms by recent activity' }).getByRole('button').first()
+    const ranked = selecting
+      .getByRole('list', { name: 'Rooms with recent messages' })
+      .getByRole('button', { name: /São Paulo.*Metro area/ })
     await expect(ranked).toHaveAccessibleDescription(/Public servers can see the area and your IP/)
     await ranked.press('Enter')
     await expect(selecting.getByRole('heading', { name: 'São Paulo, Brazil' })).toBeFocused()
     await expect(selecting.getByText('Connected', { exact: true })).toBeVisible()
-    expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6g']))
+    expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6gyf']))
     await selecting.getByText('Room settings', { exact: true }).click()
-    await selecting.getByText('Metro area', { exact: true }).click()
-    await expect(selecting.locator('header').getByText('Metro area', { exact: true })).toBeVisible()
+    await selecting.getByText('Wide region', { exact: true }).click()
+    await expect(selecting.locator('header').getByText('Wide region', { exact: true })).toBeVisible()
     await expect(selecting.getByText('Connected', { exact: true })).toBeVisible()
     expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6g', '6gyf']))
     await selecting.getByRole('button', { name: 'Leave' }).click()
@@ -4228,15 +4240,23 @@ test('Active rooms receives genuine public activity in the packaged browser', as
     await profile.page.setViewportSize({ width: 390, height: 730 })
     await openWidget(profile.page, 'activity-live')
     const frame = await openNearbyFrame(profile.page)
-    await expect(frame.getByRole('list', { name: 'Rooms by recent activity' })).toBeVisible({ timeout: 75_000 })
+    const rooms = frame.getByRole('list', { name: /Rooms with recent (messages|check-ins)/ }).getByRole('button')
+    await expect(rooms.first()).toBeVisible({ timeout: 75_000 })
     await expect(
-      frame.getByRole('status', { name: '', exact: true }).filter({ hasText: /Checked \d+ regions?/ })
+      frame.getByRole('status', { name: '', exact: true }).filter({ hasText: /Checked \d+ relays?/ })
     ).toBeVisible({ timeout: 95_000 })
     console.log(
       'NEARBY_ACTIVITY',
       JSON.stringify({
-        coverage: await frame.getByText(/Checked \d+ regions?/).textContent(),
-        rows: await frame.getByRole('list', { name: 'Rooms by recent activity' }).getByRole('button').allTextContents()
+        coverage: await frame.getByText(/Checked \d+ relays?/).textContent(),
+        conversations: await frame
+          .getByRole('list', { name: 'Rooms with recent messages' })
+          .getByRole('button')
+          .allTextContents(),
+        checkIns: await frame
+          .getByRole('list', { name: 'Rooms with recent check-ins' })
+          .getByRole('button')
+          .allTextContents()
       })
     )
     const evidence = process.env.GHOSTCHAT_NEARBY_EVIDENCE

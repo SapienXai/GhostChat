@@ -7,6 +7,7 @@ import {
   ActivitySample,
   SCAN_DURATION_MS,
   selectActivityRelays,
+  localActivityRegions,
   initialActivity,
   type ActivitySnapshot
 } from './activity'
@@ -18,8 +19,8 @@ import type { installNearbyFrameAccess } from './frameAccess'
 type Port = Browser.runtime.Port
 type CachedActivity = { observedAt: number; reached: number; rooms: ActivitySnapshot['rooms']; sample?: ActivitySample }
 
-const SESSION_KEY = 'nearby:public-activity-v2'
-const HISTORY_LIMIT = 72
+const SESSION_KEY = 'nearby:public-activity-v3'
+const HISTORY_LIMIT_PER_KIND = 24
 const INITIAL_SCAN_MS = 10_000
 const FRESH_MS = 2 * 60_000
 const MAX_AGE_MS = 10 * 60_000
@@ -63,13 +64,14 @@ export function installNearbyActivity(
 
   function start(key: string, first: Port, previous?: CachedActivity) {
     const sample = previous?.sample ?? new ActivitySample()
+    const local = localActivityRegions(key || undefined)
     sample.beginScan()
     const relays: RelayTransport[] = []
     const viewers = new Set([first])
     const startedAt = Date.now()
     const interval = setInterval(() => {
       const phase = Date.now() - startedAt < INITIAL_SCAN_MS ? 'scanning' : 'listening'
-      const snapshot = sample.snapshot(phase, seconds())
+      const snapshot = sample.snapshot(phase, seconds(), local)
       const fallback = previous && !previous.sample && !snapshot.rooms.length
       broadcast(fallback ? fromCache(previous, phase) : { ...snapshot, cached: !!previous })
     }, 1_000)
@@ -78,7 +80,7 @@ export function installNearbyActivity(
       viewers,
       close() {
         if (scans.get(key) !== current) return
-        const partial = sample.snapshot('complete', seconds())
+        const partial = sample.snapshot('complete', seconds(), local)
         if (partial.rooms.length && partial.reached && (!previous || previous.sample)) cache(key, partial, sample)
         stop()
       }
@@ -102,7 +104,7 @@ export function installNearbyActivity(
     }
     function finish(phase: 'complete' | 'error') {
       stop()
-      const snapshot = sample.snapshot(phase, seconds())
+      const snapshot = sample.snapshot(phase, seconds(), local)
       if (phase === 'complete' && snapshot.reached) {
         // A restarted worker only has aggregate counts. Keep them if the relays provide no new activity.
         if (previous?.rooms.length && !previous.sample && !snapshot.rooms.length) {
@@ -126,22 +128,32 @@ export function installNearbyActivity(
           finish('error')
           return
         }
-        for (const [url, regions] of selected) {
-          const subscribed = new Set(regions)
+        // Reserve a matching relay for each explicitly selected local area. The other relays sample public rooms.
+        const localSubscriptions = new Map<string, string[]>()
+        for (const region of local) {
+          const match = [...selected].find(([, regions]) => regions.includes(region))
+          if (!match) continue
+          const [url] = match
+          localSubscriptions.set(url, [...(localSubscriptions.get(url) ?? []), region])
+        }
+        for (const url of selected.keys()) {
+          const regions = localSubscriptions.get(url)
+          const subscribed = regions ? new Set(regions) : undefined
           const transport = new RelayTransport(url, (state) => {
-            if (state === 'subscribed') sample.reach(regions)
+            if (state === 'subscribed') sample.reach(url)
           })
           relays.push(transport)
-          transport.subscribe(
-            'bitchat-activity',
-            {
-              kinds: [NEARBY_CHAT, NEARBY_PRESENCE],
-              '#g': regions,
-              since: seconds() - ACTIVITY_WINDOW_SECONDS,
-              limit: HISTORY_LIMIT
-            },
-            (event) => sample.observe(event, subscribed, seconds())
-          )
+          // Give messages their own sample budget so a burst of check-ins cannot hide existing chats.
+          const since = seconds() - ACTIVITY_WINDOW_SECONDS
+          for (const kind of [NEARBY_CHAT, NEARBY_PRESENCE]) {
+            transport.subscribe(
+              `bitchat-activity-${kind}`,
+              { kinds: [kind], ...(regions && { '#g': regions }), since, limit: HISTORY_LIMIT_PER_KIND },
+              (event) => {
+                if (event?.kind === kind && sample.observe(event, seconds(), subscribed)) sample.reach(url)
+              }
+            )
+          }
         }
       } catch {
         if (scans.get(key) === current) finish('error')

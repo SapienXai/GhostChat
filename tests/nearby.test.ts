@@ -3,12 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { NEARBY_CHAT, NEARBY_PRESENCE, readNearby, signNearby } from '../src/domain/nearby/adapter'
-import {
-  ACTIVITY_WINDOW_SECONDS,
-  activityPlaces,
-  ActivitySample,
-  selectActivityRelays
-} from '../src/domain/nearby/activity'
+import { ACTIVITY_WINDOW_SECONDS, ActivitySample, selectActivityRelays } from '../src/domain/nearby/activity'
 import { selectNearbyRelays } from '../src/domain/nearby/directory'
 import { isRegion, regionAt, regionCenter } from '../src/domain/nearby/region'
 import { roomSecret } from '../src/domain/unified/protocol'
@@ -113,12 +108,11 @@ test('directory keeps nearby upstream overlap bounded and excludes private hosts
   )
 })
 
-test('Nearby room discovery bounds relay coverage and samples only curated wide channels', () => {
+test('Nearby room discovery uses at most six geographically selected relays', () => {
   const directory = JSON.parse(readFileSync('public/nearby-relays.json', 'utf8'))
   const plan = selectActivityRelays(directory)
   assert.ok(plan.size <= 6 && plan.size > 1)
   const reached = new Set(Array.from(plan.values()).flat())
-  assert.equal(activityPlaces.size, 8)
   assert.ok(reached.size >= 7)
   assert.ok(['6g', '9q', 'dr'].every((region) => reached.has(region)))
   for (const [url, regions] of plan) {
@@ -139,22 +133,24 @@ test('Nearby activity ranks distinct chat writers above presence and ignores rep
   const sample = new ActivitySample()
   const subscribed = new Set(['6g', 'gc', 'dr'])
   const message = signNearby('6g', secret, now - 300, { text: 'Test', name: '', manual: true })
-  sample.reach(['dr'])
-  sample.observe(message, subscribed, now)
-  sample.observe(message, subscribed, now)
-  sample.observe(signNearby('6g', secret, now), subscribed, now)
-  sample.observe(signNearby('gc', secret, now), subscribed, now)
-  sample.observe(signNearby('gc', generateSecretKey(), now), subscribed, now)
+  sample.reach('wss://relay-one.example')
+  sample.reach('wss://relay-one.example')
+  sample.reach('wss://relay-two.example')
+  sample.observe(message, now, subscribed)
+  sample.observe(message, now, subscribed)
+  sample.observe(signNearby('6g', secret, now), now, subscribed)
+  sample.observe(signNearby('gc', secret, now), now, subscribed)
+  sample.observe(signNearby('gc', generateSecretKey(), now), now, subscribed)
   sample.observe(
     signNearby('gc', secret, now - ACTIVITY_WINDOW_SECONDS - 1, { text: 'Expired', name: '', manual: true }),
-    subscribed,
-    now
+    now,
+    subscribed
   )
-  sample.observe({ ...message, content: 'Bad signature' }, subscribed, now)
-  sample.observe(signNearby('6gk', secret, now), subscribed, now)
+  sample.observe({ ...message, content: 'Bad signature' }, now, subscribed)
+  sample.observe(signNearby('6gk', secret, now), now, subscribed)
   assert.deepEqual(sample.snapshot('complete', now), {
     phase: 'complete',
-    reached: 3,
+    reached: 2,
     rooms: [
       { region: '6g', authors: 1, identities: 1 },
       { region: 'gc', authors: 0, identities: 2 }
@@ -170,4 +166,17 @@ test('Nearby activity ranks distinct chat writers above presence and ignores rep
     ]
   })
   assert.deepEqual(sample.snapshot('complete', now + ACTIVITY_WINDOW_SECONDS + 1).rooms, [])
+})
+
+test('Nearby discovery includes supported rooms beyond relay anchors and keeps conversations above check-ins', () => {
+  const sample = new ActivitySample()
+  const city = signNearby('7ph58', secret, now, { text: 'City chat', name: '', manual: true })
+  assert.equal(sample.observe(city, now, new Set(['7p'])), false)
+  assert.equal(sample.observe(city, now), true)
+  assert.equal(sample.observe(signNearby('7ph587', secret, now), now), false)
+  assert.equal(sample.observe(signNearby('7p', secret, now), now), true)
+  assert.deepEqual(sample.snapshot('listening', now).rooms, [
+    { region: '7ph58', authors: 1, identities: 1 },
+    { region: '7p', authors: 0, identities: 1 }
+  ])
 })

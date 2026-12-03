@@ -308,11 +308,41 @@
 .gc-field::placeholder {
   color: var(--gc-muted);
 }
-.gc-field:focus,
-.gc-composer:focus-within,
 :is(.gc-page, #app) :focus-visible {
   outline: 2px solid var(--gc-focus);
   outline-offset: 1px;
+}
+:is(.gc-page, #app)
+  :where(
+    textarea,
+    input:not([type]),
+    input:is(
+        [type='text'],
+        [type='search'],
+        [type='email'],
+        [type='tel'],
+        [type='url'],
+        [type='password'],
+        [type='number']
+      )
+  ):focus-visible {
+  outline: none;
+  caret-color: var(--gc-accent);
+
+  &:not(:is(.gc-field, .gc-composer) *) {
+    background-color: var(--gc-hover);
+  }
+
+  @media (prefers-contrast: more) {
+    outline: 2px solid var(--gc-focus);
+  }
+
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight;
+  }
+}
+:is(.gc-field, .gc-composer):has(:where(input, textarea):focus-visible) {
+  background-color: var(--gc-hover);
 }
 .gc-resize {
   --gc-resize-offset: -8px;

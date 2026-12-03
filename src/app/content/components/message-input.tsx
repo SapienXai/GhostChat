@@ -83,7 +83,7 @@ const MessageInput = ({
         onChange={onChange}
         disabled={disabled || loading}
         className={cn(
-          'col-start-1 row-start-1 block h-auto w-auto max-w-full resize-none border-0 bg-transparent text-slate-700 shadow-none focus-visible:ring-0 dark:bg-transparent dark:text-slate-100',
+          'col-start-1 row-start-1 block h-auto w-auto max-w-full resize-none border-0 bg-transparent text-slate-700 shadow-none dark:bg-transparent dark:text-slate-100',
           textMetrics,
           'min-w-full md:text-sm',
           loading && 'disabled:opacity-100'

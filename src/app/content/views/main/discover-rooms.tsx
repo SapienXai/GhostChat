@@ -28,7 +28,7 @@ export default function DiscoverRooms({ activeRooms, suggestedRooms, onOpen }: D
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
-      <label className="gc-field my-2 flex items-center gap-2 rounded-lg px-2.5 focus-within:outline-2 focus-within:outline-[var(--gc-focus)]">
+      <label className="gc-field my-2 flex items-center gap-2 rounded-lg px-2.5">
         <SearchIcon className="gc-muted size-4" aria-hidden="true" />
         <span className="sr-only">Search rooms</span>
         <input

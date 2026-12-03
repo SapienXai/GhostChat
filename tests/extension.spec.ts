@@ -3874,7 +3874,11 @@ test('Nearby city selection joins the wide public room and stays separate from W
     const { page, context, options } = user
     await page.setViewportSize({ width: 390, height: 740 })
     await openWidget(page, 'room-a')
-    await page.locator('ghost-chat textarea').fill('Draft in Website only')
+    const websiteDraft = page.locator('ghost-chat textarea')
+    await websiteDraft.fill('Draft in Website only')
+    await expect(websiteDraft).toBeFocused()
+    await expect(websiteDraft).toHaveCSS('outline-style', 'none')
+    await expect(page.locator('ghost-chat .gc-composer')).toHaveCSS('outline-style', 'none')
     const tabCount = context.pages().length
     const nearby = await openNearbyFrame(page)
     expect(context.pages()).toHaveLength(tabCount)
@@ -3893,10 +3897,13 @@ test('Nearby city selection joins the wide public room and stays separate from W
       })
     expect(await permission()).toBe(false)
     await nearby.getByRole('button', { name: 'Browse places', exact: true }).click()
+    const search = nearby.getByRole('searchbox', { name: 'Find a place' })
     for (const query of ['İstanbul', 'Turkey']) {
-      await nearby.getByRole('searchbox', { name: 'Find a place' }).fill(query)
+      await search.fill(query)
       await expect(nearby.getByRole('button', { name: 'Join Istanbul, Türkiye' })).toBeVisible()
     }
+    await expect(search).toBeFocused()
+    await expect(search).toHaveCSS('outline-style', 'none')
     const choice = nearby.getByRole('button', { name: 'Join Istanbul, Türkiye' })
     await expect(choice).toHaveAccessibleDescription(/Public servers can see the area and your IP/)
     await choice.evaluate((button) => {
@@ -3908,6 +3915,15 @@ test('Nearby city selection joins the wide public room and stays separate from W
     await expect(nearby.locator('header').getByText('Wide region', { exact: true })).toBeVisible()
     await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toHaveCount(0)
     expect(await permission()).toBe(false)
+    const publicDraft = nearby.getByRole('textbox', { name: 'Nearby message' })
+    await publicDraft.fill('Unsent Nearby draft')
+    await expect(publicDraft).toBeFocused()
+    await expect(publicDraft).toHaveCSS('outline-style', 'none')
+    await expect(nearby.locator('.gc-composer')).toHaveCSS('outline-style', 'none')
+    await page.emulateMedia({ forcedColors: 'active' })
+    await expect(publicDraft).toHaveCSS('outline-style', 'solid')
+    await page.emulateMedia({ forcedColors: 'none' })
+    await publicDraft.fill('')
     if (evidence) {
       await page
         .getByRole('region', { name: 'GhostChat panel' })

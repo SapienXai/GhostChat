@@ -19,6 +19,7 @@ import { MAX_TEXT } from '@/domain/nearby/adapter'
 import {
   blockedKey,
   NEARBY_FRAME_READY,
+  NEARBY_HISTORY_LIMIT,
   NEARBY_PORT,
   type NearbyMessage,
   type NearbyOutput
@@ -139,13 +140,23 @@ function Nearby({ frameToken }: { frameToken?: string }) {
         if (item.type === 'status') {
           attempts = 0
           setStatus(item)
+        } else if (item.type === 'history') {
+          setMessages((previous) => {
+            const saved = new Map(item.messages.map((message) => [message.id, message]))
+            for (const message of previous) {
+              if (!saved.has(message.id)) saved.set(message.id, message)
+            }
+            return [...saved.values()].slice(-NEARBY_HISTORY_LIMIT)
+          })
+          const log = logRef.current
+          if (log && !log.scrollTop) requestAnimationFrame(() => log.scrollTo({ top: log.scrollHeight }))
         } else if (item.type === 'message') {
           const log = logRef.current
           const atEnd = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 72
           setMessages((previous) =>
             previous.some((message) => message.id === item.message.id)
               ? previous
-              : [...previous.slice(-119), item.message]
+              : [...previous.slice(1 - NEARBY_HISTORY_LIMIT), item.message]
           )
           if (item.submitted) {
             setDraft('')
@@ -478,7 +489,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                     </p>
                     <p className="gc-muted text-xs leading-relaxed">
                       {status.connected
-                        ? 'No new messages from other participants in this area. Nearby shows live activity since you joined.'
+                        ? 'No messages from other participants in this area yet.'
                         : 'New messages appear when Nearby connects.'}
                     </p>
                     <Button
@@ -532,7 +543,7 @@ function Nearby({ frameToken }: { frameToken?: string }) {
                 }}
               >
                 <p id="nearby-public" className="mb-1 px-1 text-[11px] text-slate-600 dark:text-slate-300">
-                  Public posts may be kept by others. This view clears when you leave.
+                  Public posts may be kept by others. Recent messages stay available in this browser session.
                 </p>
                 <div className={composerFrame}>
                   <MessageInput

@@ -4,7 +4,7 @@ import { RelayTransport, type RelayStatus } from '../decentralized/RelayTranspor
 import { openIdentity } from '../unified/background'
 import { seconds } from '../unified/protocol'
 import { displayName, MAX_TEXT, NEARBY_CHAT, NEARBY_PRESENCE, readNearby, signNearby } from './adapter'
-import { NEARBY_PORT, type NearbyInput, type NearbyOutput } from './channel'
+import { NEARBY_HISTORY_LIMIT, NEARBY_PORT, type NearbyInput, type NearbyMessage, type NearbyOutput } from './channel'
 import { selectNearbyRelays, type RelayDirectory } from './directory'
 import { isRegion } from './region'
 import { installNearbyFrameAccess } from './frameAccess'
@@ -13,6 +13,9 @@ import { installNearbyActivity } from './activity-background'
 
 type Port = Browser.runtime.Port
 type Pending = { event: Event; expires: number }
+type Transcript = { region: string; messages: NearbyMessage[] }
+const TRANSCRIPTS_KEY = 'nearby:session-transcripts-v1'
+const MAX_TRANSCRIPTS = 4
 
 class NearbyRoom {
   readonly ports = new Set<Port>()
@@ -31,7 +34,8 @@ class NearbyRoom {
   constructor(
     readonly region: string,
     private readonly secret: Uint8Array,
-    urls: string[]
+    urls: string[],
+    private readonly transcript: NearbyMessage[]
   ) {
     this.key = getPublicKey(secret)
     this.relays = urls.map(
@@ -63,6 +67,9 @@ class NearbyRoom {
 
   add(port: Port) {
     this.ports.add(port)
+    if (this.transcript.length) {
+      port.postMessage({ type: 'history', messages: this.transcript } satisfies NearbyOutput)
+    }
     this.status()
   }
 
@@ -72,6 +79,10 @@ class NearbyRoom {
     this.relays.forEach((relay) => relay.close())
     this.secret.fill(0)
     this.pending.clear()
+    return this.transcript.map(
+      (message): NearbyMessage =>
+        message.publication === 'Publishing' ? { ...message, publication: 'Publish unconfirmed' } : message
+    )
   }
 
   publish(port: Port, input: Extract<NearbyInput, { type: 'publish' }>) {
@@ -136,6 +147,14 @@ class NearbyRoom {
   }
 
   private broadcast(message: NearbyOutput, publisher?: Port) {
+    if (message.type === 'message') {
+      this.transcript.push(message.message)
+      if (this.transcript.length > NEARBY_HISTORY_LIMIT) this.transcript.shift()
+    } else if (message.type === 'publication') {
+      const index = this.transcript.findIndex(({ id }) => id === message.id)
+      const previous = this.transcript[index]
+      if (previous) this.transcript[index] = { ...previous, publication: message.state }
+    }
     for (const port of this.ports) {
       try {
         port.postMessage(port === publisher && message.type === 'message' ? { ...message, submitted: true } : message)
@@ -157,7 +176,7 @@ class NearbyRoom {
       this.accepted(item.id)
       return
     }
-    if (this.seen.has(item.id) || this.seen.size >= 720) return
+    if (this.seen.has(item.id) || this.seen.size >= 720 || this.transcript.some(({ id }) => id === item.id)) return
     const now = Date.now()
     let author = this.authors.get(item.author)
     if (!author || author.end <= now) {
@@ -211,6 +230,28 @@ export function installNearby() {
   let room: NearbyRoom | undefined
   let waiting = false
   let directory: RelayDirectory | undefined
+  let transcripts: Promise<Transcript[]> | undefined
+
+  function readTranscripts() {
+    transcripts ??= browser.storage.session
+      .get(TRANSCRIPTS_KEY)
+      .then((values) => (values[TRANSCRIPTS_KEY] as Transcript[] | undefined) ?? [])
+      .catch(() => [])
+    return transcripts
+  }
+
+  function saveTranscript(region: string, messages: NearbyMessage[]) {
+    if (!messages.length) return
+    transcripts = readTranscripts().then(async (previous) => {
+      const next = [{ region, messages }, ...previous.filter((entry) => entry.region !== region)].slice(
+        0,
+        MAX_TRANSCRIPTS
+      )
+      await browser.storage.session.set({ [TRANSCRIPTS_KEY]: next }).catch(() => {})
+      return next
+    })
+  }
+
   async function loadDirectory() {
     if (directory) return directory
     const response = await fetch(browser.runtime.getURL('/nearby-relays.json'))
@@ -231,7 +272,7 @@ export function installNearby() {
       closed = true
       attached?.ports.delete(port)
       if (attached && !attached.ports.size && room === attached) {
-        room.close()
+        saveTranscript(room.region, room.close())
         room = undefined
       }
     })
@@ -263,13 +304,14 @@ export function installNearby() {
         try {
           const urls = selectNearbyRelays(input.region, await loadDirectory())
           if (!urls.length) throw new Error('Nearby directory is empty')
+          const transcript = (await readTranscripts()).find((entry) => entry.region === input.region)
           if (closed) return
           const secret = await openIdentity('bitchat-nearby:' + input.region)
           if (closed) {
             secret.fill(0)
             return
           }
-          room = new NearbyRoom(input.region, secret, urls)
+          room = new NearbyRoom(input.region, secret, urls, [...(transcript?.messages ?? [])])
         } catch {
           if (!closed)
             port.postMessage({

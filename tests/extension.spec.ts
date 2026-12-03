@@ -3989,7 +3989,9 @@ test('Nearby handles sites with restrictive frame policies', async () => {
   }
 })
 
-test('Active rooms shares a read-only scan and joins the exact selected room', async () => {
+test('Active rooms shares a read-only scan and restores the exact room transcript on reentry', async () => {
+  // One scan intentionally runs through the ten-second initial sampling phase.
+  test.setTimeout(60_000)
   test.skip(baseline, 'Older package does not have Active rooms')
   const profile = await openProfile('nearby-activity')
   try {
@@ -4026,7 +4028,12 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
 
           send(raw: string) {
             const [type, id, filter] = JSON.parse(raw)
-            if (type === 'EVENT') tracker.published++
+            if (type === 'EVENT') {
+              tracker.published++
+              queueMicrotask(() => {
+                this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(['OK', id.id, true, '']) }))
+              })
+            }
             if (type !== 'REQ') return
             const regions = filter['#g'] as string[] | undefined
             const isActivity = id.startsWith('bitchat-activity-')
@@ -4180,12 +4187,24 @@ test('Active rooms shares a read-only scan and joins the exact selected room', a
     await expect(selecting.getByRole('heading', { name: 'São Paulo, Brazil' })).toBeFocused()
     await expect(selecting.getByText('Connected', { exact: true })).toBeVisible()
     expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6gyf']))
-    await selecting.getByText('Room settings', { exact: true }).click()
-    await selecting.getByText('Wide region', { exact: true }).click()
-    await expect(selecting.locator('header').getByText('Wide region', { exact: true })).toBeVisible()
-    await expect(selecting.getByText('Connected', { exact: true })).toBeVisible()
+    const sent = 'Remember this metro message'
+    await selecting.getByRole('textbox', { name: 'Nearby message' }).fill(sent)
+    await selecting.getByRole('button', { name: 'Post', exact: true }).click()
+    await expect(selecting.getByText('Accepted by a public server', { exact: true })).toBeVisible()
+
+    await profile.page.getByRole('tab', { name: 'Website', exact: true }).click()
+    await expect.poll(async () => (await tracker()).open).toBe(0)
+    const returning = await openNearbyFrame(profile.page)
+    await returning.getByRole('button', { name: /São Paulo.*Metro area/ }).click()
+    await expect(returning.getByText(sent, { exact: true })).toHaveCount(1)
+    await expect(returning.getByText('Accepted by a public server', { exact: true })).toBeVisible()
+    await returning.getByText('Room settings', { exact: true }).click()
+    await returning.getByText('Wide region', { exact: true }).click()
+    await expect(returning.locator('header').getByText('Wide region', { exact: true })).toBeVisible()
+    await expect(returning.getByText('Connected', { exact: true })).toBeVisible()
+    await expect(returning.getByText(sent, { exact: true })).toHaveCount(0)
     expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6g', '6gyf']))
-    await selecting.getByRole('button', { name: 'Leave' }).click()
+    await returning.getByRole('button', { name: 'Leave' }).click()
     await expect.poll(async () => (await tracker()).open).toBe(0)
   } finally {
     await profile.close()

@@ -53,6 +53,7 @@ const WEB3_SITES: Record<string, { platform: Web3Context['platform']; protocol: 
   'pro.coinbase.com': { platform: 'dex', protocol: 'Coinbase Pro' },
   'advanced.coinbase.com': { platform: 'dex', protocol: 'Coinbase Advanced' },
   // Newly added known domains per user request
+  'coincollect.app': { platform: 'nft', protocol: 'CoinCollect' },
   'coincollect.org': { platform: 'nft', protocol: 'CoinCollect' },
   'questgalaxy.com': { platform: 'launchpad', protocol: 'QuestGalaxy' }
 }

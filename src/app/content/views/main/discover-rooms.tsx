@@ -5,6 +5,7 @@ import { normalizeRoomHostname } from '@/utils/roomRouting'
 import { type ActiveRoom } from './active-rooms'
 import { type SuggestedRoomWithSignal } from './suggested-room-signals'
 import { buildSuggestedRoomProjectSnapshot } from './suggested-room-project-snapshot'
+import ProjectIcon from './project-icon'
 
 interface DiscoverRoomsProps {
   activeRooms: ActiveRoom[]
@@ -52,6 +53,7 @@ export default function DiscoverRooms({ activeRooms, suggestedRooms, onOpen }: D
                   className={row}
                   onClick={() => onOpen(room.origin || room.hostname)}
                 >
+                  <ProjectIcon hostname={room.hostname} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{room.hostname}</span>
                     <span className={meta}>
@@ -82,11 +84,14 @@ export default function DiscoverRooms({ activeRooms, suggestedRooms, onOpen }: D
           {suggestions.map(({ room, snapshot }) => (
             <li key={room.hostname}>
               <Button type="button" variant="ghost" className={row} onClick={() => onOpen(room.hostname)}>
+                <ProjectIcon hostname={room.hostname} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{snapshot.projectName}</span>
                   <span className={meta}>{room.hostname}</span>
                   <span className={meta}>
-                    {snapshot.sourceLabel} · {snapshot.badges.filter((badge) => !badge.startsWith('TVL')).join(' · ')}
+                    {room.featured
+                      ? 'Featured by GhostChat'
+                      : `${snapshot.sourceLabel} · ${snapshot.badges.filter((badge) => !badge.startsWith('TVL')).join(' · ')}`}
                   </span>
                 </span>
                 <ArrowUpRightIcon data-icon="inline-end" aria-hidden="true" />

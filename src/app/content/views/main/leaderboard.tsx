@@ -6,6 +6,7 @@ import { type FC, useMemo } from 'react'
 import seedDomains from '@/data/seedDomains.json'
 import type { SeedDomain } from './suggested-rooms'
 import { exactRoomHostname, normalizeRoomHostname } from '@/utils/roomRouting'
+import ProjectIcon from './project-icon'
 
 interface LeaderboardProject {
   id: string
@@ -16,6 +17,8 @@ interface LeaderboardProject {
   chainLabel: string
   sourceLabel: string
   sourceRank?: number
+  featured?: boolean
+  rank?: number
   tvlUsd?: number
   activeUsers: number
   messages24h: number
@@ -136,7 +139,7 @@ const buildProjects = (siteStats: SiteStats[]): LeaderboardProject[] => {
       const lastActivityAt = stats?.lastActivityAt
 
       const project: LeaderboardProject = {
-        id: hostname,
+        id: seed.hostname,
         name: seed.project?.trim() || hostname,
         hostname,
         origin: `https://${exactRoomHostname(seed.hostname) || hostname}`,
@@ -144,6 +147,7 @@ const buildProjects = (siteStats: SiteStats[]): LeaderboardProject[] => {
         chainLabel: resolveChainLabel(seed),
         sourceLabel: seed.source?.toUpperCase() || 'ON-CHAIN',
         sourceRank: seed.sourceRank,
+        featured: seed.featured,
         tvlUsd: typeof seed.tvlUsd === 'number' ? seed.tvlUsd : undefined,
         activeUsers,
         messages24h,
@@ -180,11 +184,13 @@ export interface LeaderboardProps {
 const Leaderboard: FC<LeaderboardProps> = ({ siteStats, mode }) => {
   const projects = useMemo(() => {
     const base = buildProjects(siteStats)
+    const featured = base.filter((project) => project.featured)
+    const ranked = base.filter((project) => !project.featured)
     const sorted =
       mode === 'trending'
-        ? base.toSorted((a, b) => b.trendScore - a.trendScore)
-        : base.toSorted((a, b) => b.risingScore - a.risingScore)
-    return sorted.slice(0, 12)
+        ? ranked.toSorted((a, b) => b.trendScore - a.trendScore)
+        : ranked.toSorted((a, b) => b.risingScore - a.risingScore)
+    return [...featured, ...sorted.map((project, index) => ({ ...project, rank: index + 1 }))].slice(0, 12)
   }, [mode, siteStats])
 
   return (
@@ -197,16 +203,20 @@ const Leaderboard: FC<LeaderboardProps> = ({ siteStats, mode }) => {
           Uses shared room activity and a curated project snapshot. TVL is from the snapshot.
         </p>
         <ol className="mt-2 divide-y divide-slate-200 dark:divide-slate-800">
-          {projects.map((project, index) => (
+          {projects.map((project) => (
             <li key={project.id} className="py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="w-5 shrink-0 text-right text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                  {index + 1}
+                  {project.rank}
                 </span>
+                <ProjectIcon hostname={project.hostname} />
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold" title={project.name}>
-                    {project.name}
-                  </p>
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    <p className="truncate text-sm font-semibold" title={project.name}>
+                      {project.name}
+                    </p>
+                    {project.featured && <span className="gc-muted shrink-0 text-[11px]">Featured</span>}
+                  </div>
                   <p className="truncate text-xs text-slate-600 dark:text-slate-300">{project.hostname}</p>
                 </div>
                 <Button asChild size="xs" variant="ghost">
@@ -220,7 +230,7 @@ const Leaderboard: FC<LeaderboardProps> = ({ siteStats, mode }) => {
                   </a>
                 </Button>
               </div>
-              <details className="ml-7 mt-1 text-xs text-slate-600 dark:text-slate-300">
+              <details className="ml-16 mt-1 text-xs text-slate-600 dark:text-slate-300">
                 <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-sky-700 dark:focus-visible:outline-sky-300">
                   {project.activeUsers
                     ? `${project.activeUsers} active · ${getRelativeLastActive(project.lastActivityAt)}`

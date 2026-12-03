@@ -471,6 +471,45 @@ test('first run reaches Local chat and keeps the Local and Global drafts separat
   }
 })
 
+test('Discover shows packaged icons and features CoinCollect in all three lists', async () => {
+  test.skip(baseline, 'Older package does not include project icons')
+  const profile = await openProfile('discover-icons')
+  try {
+    await profile.page.setViewportSize({ width: 390, height: 720 })
+    await openWidget(profile.page, 'discover-icons')
+    await profile.page.getByRole('tab', { name: 'Discover' }).click()
+    const panel = profile.page.getByRole('tabpanel', { name: 'Discover' })
+    const suggestions = panel.getByRole('region', { name: 'Suggested rooms' }).getByRole('button')
+    const coinIcon = /\/project-icons\/coincollect\.app\.webp$/
+
+    await expect(suggestions.first()).toContainText('Featured by GhostChat')
+    await expect(suggestions.first().locator('img')).toHaveAttribute('src', coinIcon)
+    await expect(suggestions.nth(1)).toContainText('QuestLayer')
+    await expect(suggestions.nth(1).locator('img')).toHaveAttribute('src', /project-icons\/questlayer\.app\.webp$/)
+    await expect(suggestions.locator('img')).toHaveCount(3)
+
+    for (const mode of ['Trending', 'New & Rising']) {
+      await panel.getByRole('button', { name: mode, exact: true }).click()
+      const projects = panel.getByRole('listitem')
+      const featured = projects.first()
+      await expect(featured.getByText('Featured', { exact: true })).toBeVisible()
+      await expect(featured.locator('img')).toHaveAttribute('src', coinIcon)
+      await expect(featured.getByRole('link', { name: 'Visit CoinCollect in a new tab' })).toHaveAttribute(
+        'href',
+        'https://coincollect.app'
+      )
+      await expect(projects.nth(1).getByRole('link', { name: 'Visit QuestLayer in a new tab' })).toHaveAttribute(
+        'href',
+        'https://questlayer.app'
+      )
+      await expect(projects.nth(2).getByText('1', { exact: true })).toBeVisible()
+      await expect(projects.locator('img')).toHaveCount(12)
+    }
+  } finally {
+    await profile.close()
+  }
+})
+
 test('reading older chat keeps scroll position until Latest messages is chosen', async () => {
   test.setTimeout(60_000)
   const signaling = await startSignaling(port)
@@ -3816,14 +3855,22 @@ async function chooseNearbyPlace(frame: Frame, place: string, query = place.spli
   const browse = frame.getByRole('button', { name: 'Browse places', exact: true })
   if (await browse.isVisible()) await browse.click()
   await frame.getByRole('searchbox', { name: 'Find a place' }).fill(query)
-  await frame.getByRole('button', { name: place, exact: true }).click()
+  await frame.getByRole('button', { name: `Join ${place}`, exact: true }).click()
   await expect(frame.getByRole('heading', { name: place })).toBeFocused()
 }
 
-test('Nearby manual selection requires consent and stays separate from Website chat', async () => {
+test('Nearby city selection joins the wide public room and stays separate from Website chat', async () => {
   test.skip(baseline, 'Older package does not have inline Nearby')
   const user = await openProfile('nearby-privacy')
   try {
+    await user.worker.evaluate(() => {
+      Object.assign(globalThis, {
+        WebSocket: class extends EventTarget {
+          readyState = 3
+          close() {}
+        }
+      })
+    })
     const { page, context, options } = user
     await page.setViewportSize({ width: 390, height: 740 })
     await openWidget(page, 'room-a')
@@ -3848,36 +3895,42 @@ test('Nearby manual selection requires consent and stays separate from Website c
     await nearby.getByRole('button', { name: 'Browse places', exact: true }).click()
     for (const query of ['İstanbul', 'Turkey']) {
       await nearby.getByRole('searchbox', { name: 'Find a place' }).fill(query)
-      await expect(nearby.getByRole('button', { name: 'Istanbul, Türkiye' })).toBeVisible()
+      await expect(nearby.getByRole('button', { name: 'Join Istanbul, Türkiye' })).toBeVisible()
     }
+    const choice = nearby.getByRole('button', { name: 'Join Istanbul, Türkiye' })
+    await expect(choice).toHaveAccessibleDescription(/Public servers can see the area and your IP/)
+    await choice.evaluate((button) => {
+      if (button instanceof HTMLElement) button.click()
+    })
+    await expect(nearby.getByRole('log', { name: 'Nearby messages' })).toHaveCount(0)
     await chooseNearbyPlace(nearby, 'Istanbul, Türkiye')
-    const joinButton = nearby.getByRole('button', { name: 'Join Nearby' })
-    const consent = nearby.getByRole('checkbox', { name: /I understand that joining shares/ })
-    await expect(joinButton).toBeDisabled()
-    await nearby.getByText('Wide region', { exact: true }).click()
-    await expect(nearby.getByRole('radio', { name: 'Wide region' })).toBeChecked()
-    await consent.check()
-    await expect(joinButton).toBeEnabled()
+    await expect(nearby.getByRole('log', { name: 'Nearby messages' })).toBeVisible()
+    await expect(nearby.locator('header').getByText('Wide region', { exact: true })).toBeVisible()
+    await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toHaveCount(0)
     expect(await permission()).toBe(false)
     if (evidence) {
       await page
         .getByRole('region', { name: 'GhostChat panel' })
-        .screenshot({ path: join(evidence, 'nearby-consent-390.png') })
+        .screenshot({ path: join(evidence, 'nearby-wide-390.png') })
     }
     await page.setViewportSize({ width: 320, height: 590 })
     await page.getByRole('button', { name: 'Close GhostChat' }).press('Shift+F10')
     await page.getByRole('button', { name: 'Use dark theme' }).click()
     await expect(page.getByRole('region', { name: 'GhostChat panel' })).toHaveCSS('color-scheme', 'dark')
     await expect(nearby.locator('main')).toHaveCSS('color-scheme', 'dark')
-    await expect(joinButton).toBeInViewport({ ratio: 1 })
+    await expect(nearby.getByRole('button', { name: 'Leave' })).toBeInViewport({ ratio: 1 })
     expect(await nearby.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     if (evidence) {
       await page
         .getByRole('region', { name: 'GhostChat panel' })
         .screenshot({ path: join(evidence, 'nearby-dark-320.png') })
     }
-    await consent.uncheck()
-    await expect(joinButton).toBeDisabled()
+    await nearby.getByText('Room settings', { exact: true }).click()
+    await expect(nearby.getByRole('radio', { name: 'Wide region' })).toBeChecked()
+    await nearby.getByRole('button', { name: 'Save place' }).click()
+    await expect(nearby.getByRole('button', { name: 'Save place' })).toHaveAttribute('aria-pressed', 'true')
+    await nearby.getByRole('button', { name: 'Leave' }).click()
+    await expect(nearby.getByRole('heading', { name: 'Active rooms' })).toBeFocused()
     expect(
       await page.evaluate(() => document.querySelector('ghost-chat')?.shadowRoot?.querySelector('iframe') ?? null)
     ).toBeNull()
@@ -3920,7 +3973,7 @@ test('Nearby handles sites with restrictive frame policies', async () => {
   }
 })
 
-test('Active rooms shares a read-only scan and opens the exact room consent', async () => {
+test('Active rooms shares a read-only scan and joins the exact selected room', async () => {
   test.skip(baseline, 'Older package does not have Active rooms')
   const profile = await openProfile('nearby-activity')
   try {
@@ -3928,7 +3981,7 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     const author = generateSecretKey()
     const message = signNearby('6g', author, now - 300, { text: 'Fixture', name: '', manual: true })
     await profile.worker.evaluate(
-      ({ events, refreshed }) => {
+      ({ events, refreshed, late }) => {
         const tracker = {
           created: 0,
           open: 0,
@@ -3938,9 +3991,11 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
           regions: [] as string[],
           joinedRegions: [] as string[]
         }
+        const liveSubscribers = new Set<(value: unknown) => void>()
         class FixtureSocket extends EventTarget {
           static OPEN = 1
           readyState = 0
+          private liveSubscriber?: (value: unknown) => void
 
           constructor() {
             super()
@@ -3966,6 +4021,10 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
             const response = (value: unknown) => {
               this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) }))
             }
+            if (id === 'bitchat-activity' && regions.includes('6g')) {
+              this.liveSubscriber = response
+              liveSubscribers.add(response)
+            }
             queueMicrotask(() => {
               if (id === 'bitchat-activity') {
                 for (const event of tracker.refresh ? [refreshed] : events) {
@@ -3978,11 +4037,21 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
 
           close() {
             if (this.readyState === FixtureSocket.OPEN) tracker.open--
+            if (this.liveSubscriber) liveSubscribers.delete(this.liveSubscriber)
             this.readyState = 3
             this.dispatchEvent(new Event('close'))
           }
         }
-        Object.assign(globalThis, { activityTracker: tracker, WebSocket: FixtureSocket })
+        Object.assign(globalThis, {
+          activityTracker: tracker,
+          emitLateNearbyMessage() {
+            for (const receive of liveSubscribers) {
+              receive(['EVENT', 'bitchat-activity', late])
+              receive(['EVENT', 'bitchat-activity', late])
+            }
+          },
+          WebSocket: FixtureSocket
+        })
       },
       {
         events: [
@@ -3992,7 +4061,8 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
           signNearby('gc', generateSecretKey(), now),
           signNearby('gc', generateSecretKey(), now)
         ],
-        refreshed: signNearby('6g', generateSecretKey(), now, { text: 'New writer', name: '', manual: true })
+        refreshed: signNearby('6g', generateSecretKey(), now, { text: 'New writer', name: '', manual: true }),
+        late: signNearby('6g', generateSecretKey(), now, { text: 'Late writer', name: '', manual: true })
       }
     )
     const tracker = () =>
@@ -4036,10 +4106,7 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     await expect(second.getByRole('list', { name: 'Rooms by recent activity' })).toBeVisible()
     expect((await tracker()).created).toBe(afterStart.created)
 
-    await list.getByRole('button').first().press('Enter')
-    await expect(first.getByRole('heading', { name: 'São Paulo, Brazil' })).toBeFocused()
-    await expect(first.getByRole('radio', { name: 'Wide region' })).toBeChecked()
-    await expect(first.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+    await profile.page.getByRole('tab', { name: 'Website', exact: true }).click()
     expect((await tracker()).open).toBe(afterStart.open)
 
     await second.getByRole('button', { name: 'Browse places', exact: true }).click()
@@ -4067,16 +4134,30 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
     await expect(cachedRoom).toContainText('2 writers · 2 identities seen')
     await expect(reopened.getByRole('status').filter({ hasText: 'Updating rooms' })).toBeVisible()
     await expect(refresh).toBeEnabled({ timeout: 12_000 })
-    await expect(reopened.getByRole('status').filter({ hasText: /Checked \d+ regions?/ })).toBeVisible()
+    await expect(reopened.getByRole('status').filter({ hasText: 'Listening for live activity' })).toBeVisible()
+    expect((await tracker()).open).toBeGreaterThan(0)
+    await profile.worker.evaluate(() => {
+      const state = globalThis as typeof globalThis & { emitLateNearbyMessage: () => void }
+      state.emitLateNearbyMessage()
+    })
+    await expect(cachedRoom).toContainText('3 writers · 3 identities seen')
     expect((await tracker()).published).toBe(0)
     await reopened.getByRole('button', { name: 'Browse places', exact: true }).click()
     await expect.poll(async () => (await tracker()).open).toBe(0)
 
-    await first.getByRole('checkbox', { name: /I understand that joining shares/ }).check()
-    await first.getByRole('button', { name: 'Join Nearby' }).click()
-    await expect(first.getByText('Connected', { exact: true })).toBeVisible()
+    const selecting = await openNearbyFrame(profile.page)
+    const ranked = selecting.getByRole('list', { name: 'Rooms by recent activity' }).getByRole('button').first()
+    await expect(ranked).toHaveAccessibleDescription(/Public servers can see the area and your IP/)
+    await ranked.press('Enter')
+    await expect(selecting.getByRole('heading', { name: 'São Paulo, Brazil' })).toBeFocused()
+    await expect(selecting.getByText('Connected', { exact: true })).toBeVisible()
     expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6g']))
-    await first.getByRole('button', { name: 'Leave' }).click()
+    await selecting.getByText('Room settings', { exact: true }).click()
+    await selecting.getByText('Metro area', { exact: true }).click()
+    await expect(selecting.locator('header').getByText('Metro area', { exact: true })).toBeVisible()
+    await expect(selecting.getByText('Connected', { exact: true })).toBeVisible()
+    expect(new Set((await tracker()).joinedRegions)).toEqual(new Set(['6g', '6gyf']))
+    await selecting.getByRole('button', { name: 'Leave' }).click()
     await expect.poll(async () => (await tracker()).open).toBe(0)
   } finally {
     await profile.close()
@@ -4086,6 +4167,14 @@ test('Active rooms shares a read-only scan and opens the exact room consent', as
 test('Near me completes in the extension permission window on a site blocking frame geolocation', async () => {
   const profile = await openProfile('nearby-location-window')
   try {
+    await profile.worker.evaluate(() => {
+      Object.assign(globalThis, {
+        WebSocket: class extends EventTarget {
+          readyState = 3
+          close() {}
+        }
+      })
+    })
     await profile.context.route('https://nearby-location-policy.ghostchat-test.example/**', (route) =>
       route.fulfill({
         contentType: 'text/html',
@@ -4124,8 +4213,8 @@ test('Near me completes in the extension permission window on a site blocking fr
     await expect(nearby.getByRole('button', { name: 'Near me', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await nearby.getByRole('button', { name: 'Open your local room' }).click()
     await expect(nearby.getByRole('heading', { name: 'Around your location' })).toBeVisible()
-    await expect(nearby.getByRole('radio', { name: 'Metro area' })).toBeChecked()
-    await expect(nearby.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+    await expect(nearby.locator('header').getByText('Metro area', { exact: true })).toBeVisible()
+    await expect(nearby.getByRole('log', { name: 'Nearby messages' })).toBeVisible()
   } finally {
     await profile.close()
   }
@@ -4171,8 +4260,6 @@ test('exact Nearby candidate exchanges public messages on real relays', async ()
     await openWidget(page, hostname)
     const frame = await openNearbyFrame(page)
     await chooseNearbyPlace(frame, 'Longyearbyen, Norway')
-    await frame.getByRole('checkbox').check()
-    await frame.getByRole('button', { name: 'Join Nearby' }).click()
     await expect(frame.getByText('Connected', { exact: true })).toBeVisible({ timeout: 20_000 })
     return frame
   }
@@ -4205,7 +4292,7 @@ test('exact Nearby candidate exchanges public messages on real relays', async ()
     await expect(pageB.getByText('Guest blocked', { exact: false })).toHaveCount(0)
     await pageB.getByRole('button', { name: 'Leave' }).click()
     await expect(pageB.getByRole('log', { name: 'Nearby messages' })).toHaveCount(0)
-    await expect(pageB.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+    await expect(pageB.getByRole('heading', { name: 'Active rooms' })).toBeFocused()
   } finally {
     await Promise.allSettled([first.close(), second.close()])
   }

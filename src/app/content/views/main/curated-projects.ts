@@ -255,7 +255,7 @@ export const CURATED_PROJECTS: CuratedProject[] = [
   {
     id: 'curated-coincollect',
     name: 'CoinCollect',
-    origin: 'https://coincollect.org/',
+    origin: 'https://coincollect.app/',
     description: 'Onchain campaign and collection flows centered on community participation.',
     tags: ['Campaign', 'Community', 'Web3'],
     activeUsers: 22,

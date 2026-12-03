@@ -20,6 +20,7 @@ type CachedActivity = { observedAt: number; reached: number; rooms: ActivitySnap
 
 const SESSION_KEY = 'nearby:public-activity-v2'
 const HISTORY_LIMIT = 72
+const INITIAL_SCAN_MS = 10_000
 const FRESH_MS = 2 * 60_000
 const MAX_AGE_MS = 10 * 60_000
 const MAX_LOCAL_SAMPLES = 4
@@ -65,10 +66,12 @@ export function installNearbyActivity(
     sample.beginScan()
     const relays: RelayTransport[] = []
     const viewers = new Set([first])
+    const startedAt = Date.now()
     const interval = setInterval(() => {
-      const snapshot = sample.snapshot('scanning', seconds())
+      const phase = Date.now() - startedAt < INITIAL_SCAN_MS ? 'scanning' : 'listening'
+      const snapshot = sample.snapshot(phase, seconds())
       const fallback = previous && !previous.sample && !snapshot.rooms.length
-      broadcast(fallback ? fromCache(previous, 'scanning') : { ...snapshot, cached: !!previous })
+      broadcast(fallback ? fromCache(previous, phase) : { ...snapshot, cached: !!previous })
     }, 1_000)
     const deadline = setTimeout(() => finish('complete'), SCAN_DURATION_MS)
     const current: Scan = {

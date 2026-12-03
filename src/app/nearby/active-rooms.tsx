@@ -38,6 +38,8 @@ export function ActiveRooms({
   const refreshRequested = useRef(false)
   const local = localActivityRegions(metro)
   const scanning = sample.phase === 'scanning'
+  const listening = sample.phase === 'listening'
+  const checking = scanning || listening
   const rooms = heldOrder.length
     ? [...sample.rooms].sort((a, b) => {
         const order = (region: string) => {
@@ -58,7 +60,7 @@ export function ActiveRooms({
     const keepalive = setInterval(() => port.postMessage({ type: 'keepalive' }), 20_000)
     port.onMessage.addListener((next: ActivitySnapshot) => {
       setSample(next)
-      if (next.phase !== 'scanning') {
+      if (next.phase === 'complete' || next.phase === 'error') {
         finished = true
         clearInterval(keepalive)
         port.disconnect()
@@ -94,7 +96,10 @@ export function ActiveRooms({
                 type="button"
                 variant="ghost"
                 className="gc-rail-button h-auto min-h-13 w-full justify-start gap-2.5 whitespace-normal px-1.5 py-2 text-left"
-                onClick={() => onSelect(region)}
+                aria-describedby="nearby-activity-disclosure"
+                onClick={(event) => {
+                  if (event.nativeEvent.isTrusted) onSelect(region)
+                }}
               >
                 <span className="gc-icon-tile grid size-8 shrink-0 place-items-center rounded-lg">
                   {isLocal ? (
@@ -127,7 +132,7 @@ export function ActiveRooms({
             Active rooms
           </h1>
           <p className="gc-muted mt-1 text-xs">
-            Messages and check-ins in a {ACTIVITY_WINDOW_SECONDS / 60}-minute sample.
+            Writers and identities seen in the last {ACTIVITY_WINDOW_SECONDS / 60} minutes.
           </p>
         </div>
         <Button
@@ -148,6 +153,9 @@ export function ActiveRooms({
           <RefreshCwIcon aria-hidden="true" />
         </Button>
       </div>
+      <p id="nearby-activity-disclosure" className="gc-muted mt-2 text-xs leading-relaxed">
+        Select a room to join. Public servers can see the area and your IP. Anyone can join, and posts may be kept.
+      </p>
       <div className="mt-4 flex flex-wrap items-center gap-1.5">
         <Button
           type="button"
@@ -195,10 +203,18 @@ export function ActiveRooms({
               renderRooms(near, 'Active rooms near you')
             ) : (
               <p className="gc-muted my-2 text-xs">
-                {scanning ? 'Checking your area…' : 'No recent activity found in your area.'}
+                {checking ? 'Checking your area…' : 'No recent activity found in your area.'}
               </p>
             )}
-            <Button className="gc-rail-button -ml-1" size="sm" variant="ghost" onClick={() => onSelect(metro)}>
+            <Button
+              className="gc-rail-button -ml-1"
+              size="sm"
+              variant="ghost"
+              aria-describedby="nearby-activity-disclosure"
+              onClick={(event) => {
+                if (event.nativeEvent.isTrusted) onSelect(metro)
+              }}
+            >
               Open your local room <ChevronRightIcon className="size-3.5" aria-hidden="true" />
             </Button>
           </section>
@@ -208,14 +224,14 @@ export function ActiveRooms({
         {!active.length && !near.length && (
           <div className="rounded-xl border border-[var(--gc-line)] px-3 py-4">
             <p className="text-sm font-semibold">
-              {scanning
+              {checking
                 ? 'Looking for conversations'
                 : sample.reached
                   ? 'It’s quiet right now'
                   : 'Couldn’t reach public rooms'}
             </p>
             <p className="gc-muted mt-1 text-xs leading-relaxed">
-              {scanning
+              {checking
                 ? 'Rooms appear as messages and check-ins arrive.'
                 : sample.reached
                   ? 'Browse a place to start a conversation.'
@@ -228,7 +244,8 @@ export function ActiveRooms({
         {sample.cached && sample.phase === 'error' && 'Couldn’t update · showing last scan'}
         {sample.cached && sample.phase === 'complete' && 'Showing recent scan'}
         {scanning && (sample.cached ? 'Updating rooms…' : 'Checking public rooms…')}
-        {!scanning &&
+        {listening && 'Listening for live activity…'}
+        {sample.phase === 'complete' &&
           !sample.cached &&
           sample.reached > 0 &&
           `Checked ${sample.reached} ${sample.reached === 1 ? 'region' : 'regions'}`}

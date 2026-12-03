@@ -33,6 +33,10 @@ export default defineConfig({
         {
           resources: ['ghostchat_transparent.webm', 'logo.png', 'inject-wallet-detect.js', 'nearby-widget.html'],
           matches: ['https://*/*']
+        },
+        {
+          resources: ['project-icons/*.webp'],
+          matches: ['https://*/*']
         }
       ],
       icons: {

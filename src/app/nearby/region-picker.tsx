@@ -115,8 +115,11 @@ export function RegionPicker({
                   type="button"
                   variant="ghost"
                   className="gc-rail-button h-auto min-h-11 w-full justify-start gap-2.5 px-2 py-1.5 text-left"
-                  aria-label={placeLabel(item)}
-                  onClick={() => onPlace(item)}
+                  aria-label={`Join ${placeLabel(item)}`}
+                  aria-describedby="nearby-place-disclosure"
+                  onClick={(event) => {
+                    if (event.nativeEvent.isTrusted) onPlace(item)
+                  }}
                 >
                   <span className="gc-icon-tile grid size-7 shrink-0 place-items-center rounded-lg">
                     {preferences.favorites.includes(placeLabel(item)) ? (

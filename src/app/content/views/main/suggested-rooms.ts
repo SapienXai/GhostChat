@@ -4,6 +4,7 @@ export interface SeedDomain {
   hostname: string
   category: string
   project?: string
+  featured?: boolean
   chain?: string | null
   chains?: string[]
   tvlUsd?: number
@@ -53,5 +54,7 @@ export const selectSuggestedRooms = ({
 }: SelectSuggestedRoomsOptions): SeedDomain[] => {
   const normalizedCurrentHostname = normalizeRoomHostname(currentHostname)
   const filtered = seedDomains.filter((domain) => normalizeRoomHostname(domain.hostname) !== normalizedCurrentHostname)
-  return shuffle(filtered).slice(0, Math.max(0, count))
+  const featured = filtered.filter((domain) => domain.featured)
+  const suggestions = shuffle(filtered.filter((domain) => !domain.featured))
+  return [...featured, ...suggestions].slice(0, Math.max(0, count))
 }

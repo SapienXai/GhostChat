@@ -3,7 +3,7 @@ import { readNearby } from './adapter'
 import { selectNearbyRelays, type RelayDirectory } from './directory'
 import { cities, regionAt } from './region'
 
-export const SCAN_DURATION_MS = 10_000
+export const SCAN_DURATION_MS = 90_000
 export const ACTIVITY_WINDOW_SECONDS = 10 * 60
 const MAX_RELAYS = 6
 const MAX_IDENTITIES_PER_ROOM = 512
@@ -26,7 +26,7 @@ export const activityPlaces = new Map(
 export type RoomActivity = { region: string; authors: number; identities: number }
 type IdentityActivity = { lastSeen: number; lastWrite?: number }
 export type ActivitySnapshot = {
-  phase: 'scanning' | 'complete' | 'error'
+  phase: 'scanning' | 'listening' | 'complete' | 'error'
   reached: number
   rooms: RoomActivity[]
   cached?: boolean

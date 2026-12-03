@@ -1,5 +1,19 @@
 [
   {
+    "hostname": "coincollect.app",
+    "category": "nft",
+    "project": "CoinCollect",
+    "source": "GhostChat",
+    "featured": true
+  },
+  {
+    "hostname": "questlayer.app",
+    "category": "quests",
+    "project": "QuestLayer",
+    "source": "GhostChat",
+    "featured": true
+  },
+  {
     "hostname": "binance.com",
     "category": "cex",
     "project": "Binance CEX",

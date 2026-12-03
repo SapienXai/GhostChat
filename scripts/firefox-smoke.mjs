@@ -78,8 +78,9 @@ async function openFirefox(label) {
   }
   await frame.getByRole('button', { name: 'Browse places', exact: true }).click()
   await frame.getByRole('searchbox', { name: 'Find a place' }).fill('Istanbul')
-  await frame.getByRole('button', { name: 'Istanbul, Türkiye' }).click()
-  await expect(frame.getByRole('button', { name: 'Join Nearby' })).toBeDisabled()
+  await expect(frame.getByRole('button', { name: 'Join Istanbul, Türkiye' })).toHaveAccessibleDescription(
+    /Choose a city to join its wide region/
+  )
   await fixture.page.getByRole('tab', { name: 'Website', exact: true }).click()
   await expect.poll(() => frame.isDetached()).toBe(true)
   return fixture

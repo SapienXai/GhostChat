@@ -1,10 +1,10 @@
 {
-  "version": "0.8.0",
-  "downloadUrl": "https://github.com/SapienXai/GhostChat/releases/download/v0.8.0/ghost-chat-0.8.0-chrome.zip",
+  "version": "0.12.2",
+  "downloadUrl": "https://github.com/SapienXai/GhostChat/releases/download/v0.12.2/ghost-chat-0.12.2-chrome.zip",
   "downloads": {
-    "chrome": "https://github.com/SapienXai/GhostChat/releases/download/v0.8.0/ghost-chat-0.8.0-chrome.zip",
-    "edge": "https://github.com/SapienXai/GhostChat/releases/download/v0.8.0/ghost-chat-0.8.0-edge.zip",
-    "firefox": "https://github.com/SapienXai/GhostChat/releases/download/v0.8.0/ghost-chat-0.8.0-firefox.zip"
+    "chrome": "https://github.com/SapienXai/GhostChat/releases/download/v0.12.2/ghost-chat-0.12.2-chrome.zip",
+    "edge": "https://github.com/SapienXai/GhostChat/releases/download/v0.12.2/ghost-chat-0.12.2-edge.zip",
+    "firefox": "https://github.com/SapienXai/GhostChat/releases/download/v0.12.2/ghost-chat-0.12.2-firefox.zip"
   },
-  "notesUrl": "https://github.com/SapienXai/GhostChat/releases/tag/v0.8.0"
+  "notesUrl": "https://github.com/SapienXai/GhostChat/releases/tag/v0.12.2"
 }

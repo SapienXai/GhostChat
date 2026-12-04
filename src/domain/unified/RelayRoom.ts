@@ -14,6 +14,7 @@ import {
 
 const MAX_PEERS = 8
 const MAX_PENDING = 8
+const MAX_TABS = 32
 const FALLBACK_MS = 2600
 const RETRANSMIT_MS = 6000
 const DELIVERY_MS = 20_000
@@ -21,6 +22,7 @@ const LEASE_MS = 55_000
 const ANNOUNCE_MS = 20_000
 export type Session = {
   port: { postMessage: (message: RelayOutput) => void; disconnect: () => void }
+  tabId: number
   rtc: string
   bindings: Map<string, string>
 }
@@ -84,9 +86,18 @@ export class RelayRoom {
   }
 
   add(session: Session) {
+    for (const old of this.sessions) {
+      if (old.tabId !== session.tabId || old.rtc !== session.rtc) continue
+      // A resumed tab may reconnect before the old port's disconnect reaches the worker.
+      this.remove(old)
+      old.port.disconnect()
+      break
+    }
+    if (this.sessions.size >= MAX_TABS) return false
     this.sessions.add(session)
     this.send(session, { type: 'peers', keys: [...this.remote.keys()] })
     this.send(session, { type: 'availability', count: this.connectedRelays })
+    return true
   }
 
   remove(session: Session) {
@@ -112,6 +123,7 @@ export class RelayRoom {
   }
 
   onInput(session: Session, data: RelayInput) {
+    if (!this.sessions.has(session)) return
     if (
       data.type === 'send' &&
       isId(data.id) &&
@@ -120,7 +132,7 @@ export class RelayRoom {
       typeof data.name === 'string' &&
       data.name.length <= 60
     ) {
-      const id = session.rtc + ':' + data.id
+      const id = this.pendingKey(session, data.id)
       if (this.pending.has(id)) return
       if (this.pending.size >= MAX_PENDING) {
         this.send(session, { type: 'delivery', id: data.id, delivered: false })
@@ -138,7 +150,7 @@ export class RelayRoom {
         receipts: new Set()
       })
     } else if (data.type === 'cancel' && isId(data.id)) {
-      this.pending.delete(session.rtc + ':' + data.id)
+      this.pending.delete(this.pendingKey(session, data.id))
     } else if (data.type === 'received' && isId(data.id) && isKey(data.key)) {
       const entry = this.seen.get(data.key + ':' + data.id)
       if (!entry?.offered.has(session)) return
@@ -153,7 +165,7 @@ export class RelayRoom {
       entry.sendUntil = Date.now() + DELIVERY_MS
       this.publish(entry.receipt)
     } else if (data.type === 'receipt' && isId(data.peer) && isId(data.id)) {
-      const pending = this.pending.get(session.rtc + ':' + data.id)
+      const pending = this.pending.get(this.pendingKey(session, data.id))
       if (!pending || pending.receipts.size >= 32) return
       pending.receipts.add(data.peer)
       const key = session.bindings.get(data.peer)
@@ -280,8 +292,12 @@ export class RelayRoom {
     if (!pending?.targets?.delete(key)) return
     if (viaRelay) pending.viaRelay = true
     if (pending.targets.size) return
-    this.pending.delete(pending.origin.rtc + ':' + pending.id)
+    this.pending.delete(this.pendingKey(pending.origin, pending.id))
     this.send(pending.origin, { type: 'delivery', id: pending.id, delivered: true, viaRelay: pending.viaRelay })
+  }
+
+  private pendingKey(session: Session, id: string) {
+    return `${session.tabId}:${session.rtc}:${id}`
   }
 
   tick(now: number, freshSocket = false) {

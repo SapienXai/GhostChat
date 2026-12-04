@@ -10,7 +10,6 @@ import { RelayRoom, type Session } from './RelayRoom'
 
 const identity = createStore('ghostchat-unified', 'identity')
 const MAX_ROOMS = 4
-const MAX_TABS = 32
 
 const ensureIdentity = () => update<Uint8Array>('root', (existing) => existing ?? generateSecretKey(), identity)
 
@@ -123,7 +122,8 @@ export function installUnifiedRooms() {
     if (port.name !== ROOM_RELAY_PORT) return
     const sender = port.sender
     const url = parseWebUrl(sender?.url)
-    if (sender?.id !== browser.runtime.id || sender.frameId !== 0 || sender.tab?.id === undefined || !url) {
+    const tabId = sender?.tab?.id
+    if (sender?.id !== browser.runtime.id || sender.frameId !== 0 || tabId === undefined || !url) {
       port.disconnect()
       return
     }
@@ -167,7 +167,7 @@ export function installUnifiedRooms() {
           return
         }
         const room = await watchRoom(id)
-        if (!room || closed || rooms.get(id) !== room || room.sessions.size >= MAX_TABS) {
+        if (!room || closed || rooms.get(id) !== room) {
           if (room && !room.sessions.size && rooms.get(id) === room) {
             rooms.delete(id)
             room.close()
@@ -176,9 +176,12 @@ export function installUnifiedRooms() {
           if (!closed) port.disconnect()
           return
         }
-        const session = { port, rtc: data.rtc, bindings: new Map<string, string>() }
+        const session = { port, tabId, rtc: data.rtc, bindings: new Map<string, string>() }
+        if (!room.add(session)) {
+          port.disconnect()
+          return
+        }
         attachment = { id, room, session }
-        room.add(session)
         room.tick(Date.now(), true)
       } catch {
         if (!closed) port.disconnect()

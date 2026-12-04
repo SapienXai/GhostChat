@@ -761,7 +761,6 @@ test('release build exchanges a message over public Artico signaling', async () 
   const room = 'live-' + crypto.randomUUID().slice(0, 12)
   const ready = (page: Page) => expect(page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
   const elapsed: number[] = []
-  const rate = (index: number) => Math.round(elapsed[Math.ceil(elapsed.length * index) - 1]!)
   const exchange = async (sender: Page, receiver: Page, body: string) => {
     const started = performance.now()
     await sendText(sender, body)
@@ -780,6 +779,9 @@ test('release build exchanges a message over public Artico signaling', async () 
       await exchange(b.page, a.page, `GhostChat live B ${index} ${room}`)
     }
     elapsed.sort((first, second) => first - second)
+    const percentile = (fraction: number) => Math.round(elapsed[Math.ceil(elapsed.length * fraction) - 1]!)
+    const p50Ms = percentile(0.5)
+    const p95Ms = percentile(0.95)
     const reloadStarted = performance.now()
     await b.page.reload()
     await Promise.all([ready(a.page), ready(b.page)])
@@ -789,8 +791,8 @@ test('release build exchanges a message over public Artico signaling', async () 
       JSON.stringify({
         discoveryMs,
         acknowledged: pairs * 2,
-        p50Ms: rate(0.5),
-        p95Ms: rate(0.95),
+        p50Ms,
+        p95Ms,
         reloadAndDeliveryMs: Math.round(performance.now() - reloadStarted)
       })
     )

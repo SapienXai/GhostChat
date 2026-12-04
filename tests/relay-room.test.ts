@@ -27,6 +27,7 @@ async function setup() {
   const output: RelayOutput[] = []
   const tab = {
     port: { postMessage: (message: RelayOutput) => output.push(message), disconnect() {} },
+    tabId: 1,
     rtc: 'local-rtc',
     bindings: new Map<string, string>()
   }
@@ -54,6 +55,38 @@ test('signed messages that arrive before discovery are released once by the matc
     id: 'early',
     token: 'token'
   })
+  room.close()
+})
+
+test('a resumed tab replaces its stale port and receives a receipt for the original token', async () => {
+  const { listeners, room, tab, output, topic, local, published } = await setup()
+  const receiver = generateSecretKey()
+  const recipient = getPublicKey(receiver)
+  const input = {
+    type: 'send',
+    id: 'before-reconnect',
+    body: 'synthetic',
+    name: 'test',
+    avatar: '',
+    token: 'stable'
+  } as const
+  listeners.get('t')!(advertise(topic, receiver))
+  room.onInput(tab, input)
+  room.tick(Date.now() + 3_000)
+  const original = published.find((event) => event.kind === 1059)!
+  assert.equal(readRoomPacket(original, receiver, recipient, topic, seconds())?.payload.token, 'stable')
+
+  const replacementOutput: RelayOutput[] = []
+  const resumed = {
+    ...tab,
+    port: { ...tab.port, postMessage: (message: RelayOutput) => replacementOutput.push(message) }
+  }
+  room.add(resumed)
+  room.onInput(resumed, input)
+  listeners.get('p')!(wrapRoomPacket({ type: 'receipt', id: input.id, token: input.token }, receiver, local, topic))
+  assert.equal(room.sessions.size, 1)
+  assert(!output.some((row) => row.type === 'delivery'))
+  assert(replacementOutput.some((row) => row.type === 'delivery' && row.delivered && row.viaRelay))
   room.close()
 })
 

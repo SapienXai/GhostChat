@@ -2763,7 +2763,13 @@ test('browser freeze and service worker restart preserve recovery and history', 
     const restoredFromCache = await a.page.evaluate(
       () => (window as typeof window & { ghostchatTestBFCache?: boolean }).ghostchatTestBFCache === true
     )
-    console.log('Chromium lifecycle checks', { restoredFromCache })
+    const notRestored = await a.page.evaluate(() => {
+      const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming & {
+        notRestoredReasons?: { reasons?: { reason: string }[] }
+      }
+      return navigation.notRestoredReasons?.reasons?.map(({ reason }) => reason) ?? []
+    })
+    console.log('Chromium lifecycle checks', { restoredFromCache, notRestored })
     expect(restoredFromCache).toBe(true)
   } finally {
     await Promise.all([a.close(), b.close()])
@@ -3771,13 +3777,27 @@ test('exact unified Website and Global across live WebRTC and relays', async () 
   }
 })
 
-test('a live relay send waits for discovery with Artico unavailable', async () => {
+test('a live relay send waits for discovery and recovers a disconnected relay port', async () => {
   test.skip(process.env.GHOSTCHAT_UNIFIED_LIVE !== '1', 'Uses the exact candidate and live public relays')
+  const impairedIce = process.env.GHOSTCHAT_LIVE_ICE_FAILURE === '1'
+  if (impairedIce)
+    expect(process.env.GHOSTCHAT_TURN_FILE, 'Point at an unreachable relay-only TURN fixture').toBeTruthy()
   test.setTimeout(70_000)
-  const a = await openProfile('queued-relay-a', { blockedHosts: ['0.artico.dev'] })
-  const b = await openProfile('queued-relay-b', { blockedHosts: ['0.artico.dev'] })
+  const blockedHosts = impairedIce ? [] : ['0.artico.dev']
+  const a = await openProfile('queued-relay-a', { blockedHosts })
+  const b = await openProfile('queued-relay-b', { blockedHosts })
   const room = 'queued-relay-' + crypto.randomUUID().slice(0, 10)
   try {
+    await a.worker.evaluate(() => {
+      const worker = globalThis as typeof globalThis & {
+        chrome: typeof Browser
+        testRelayPorts: Browser.runtime.Port[]
+      }
+      worker.testRelayPorts = []
+      worker.chrome.runtime.onConnect.addListener((port) => {
+        if (port.name === 'ghostchat.room-relay.v1') worker.testRelayPorts.push(port)
+      })
+    })
     await openWidget(a.page, room)
     await expect(a.page.getByRole('button', { name: 'Review fallback' })).toBeVisible({ timeout: 15_000 })
     await changeRoomFallback(a, true)
@@ -3788,13 +3808,38 @@ test('a live relay send waits for discovery with Artico unavailable', async () =
     await expect(sent.getByRole('img', { name: 'Sending…' })).toBeVisible()
     await new Promise((resume) => setTimeout(resume, 5_000))
     await expect(peerAcknowledgement(sent)).toHaveCount(0)
+    await a.worker.evaluate(() => {
+      const worker = globalThis as typeof globalThis & { testRelayPorts: Browser.runtime.Port[] }
+      worker.testRelayPorts.at(-1)!.disconnect()
+    })
+    const disconnectedAt = performance.now()
+    await expect
+      .poll(() =>
+        a.worker.evaluate(() => {
+          const worker = globalThis as typeof globalThis & { testRelayPorts: Browser.runtime.Port[] }
+          return worker.testRelayPorts.length
+        })
+      )
+      .toBe(2)
+    const portRecoveryMs = Math.round(performance.now() - disconnectedAt)
     await openWidget(b.page, room)
     await changeRoomFallback(b, true)
     await expect(b.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1, {
       timeout: 24_000
     })
     await expect(peerAcknowledgement(sent)).toBeVisible({ timeout: 24_000 })
-    console.log('LIVE_RELAY_QUEUED', JSON.stringify({ acknowledgedMs: Math.round(performance.now() - started) }))
+    await a.page.getByText('Connection diagnostics', { exact: true }).click()
+    const diagnostics = a.page.getByText('Active transport', { exact: true }).locator('xpath=following-sibling::dd[1]')
+    await expect(diagnostics).toHaveText('Nostr')
+    console.log(
+      'LIVE_RELAY_QUEUED',
+      JSON.stringify({
+        impairment: impairedIce ? 'ICE' : 'Artico',
+        portRecoveryMs,
+        acknowledgedMs: Math.round(performance.now() - started)
+      })
+    )
+    await a.page.getByText('Connection diagnostics', { exact: true }).click()
     await sendText(b.page, 'Synthetic relay return ACK')
     await expect(a.page.locator('[data-message-id]').getByText('Synthetic relay return ACK')).toHaveCount(1, {
       timeout: 20_000
@@ -3896,10 +3941,31 @@ test('unified relay room stays connected with a shared connection budget', async
     for (let minute = 0; minute <= minutes; minute++) {
       if (minute) await new Promise((resume) => setTimeout(resume, 60_000))
       if (!directOnly && minute === 1) {
+        const disconnectedAt = performance.now()
         await a.worker.evaluate(() => {
-          const runtime = globalThis as typeof globalThis & { testSockets?: Map<string, WebSocket> }
-          runtime.testSockets?.get('wss://nos.lol/')?.close()
+          const runtime = globalThis as typeof globalThis & {
+            testSockets?: Map<string, WebSocket>
+            closedRelay?: WebSocket
+          }
+          runtime.closedRelay = runtime.testSockets?.get('wss://nos.lol/')
+          if (runtime.closedRelay?.readyState !== WebSocket.OPEN) throw new Error('Expected a live nos.lol connection')
+          runtime.closedRelay.close()
         })
+        await expect
+          .poll(
+            () =>
+              a.worker.evaluate(() => {
+                const runtime = globalThis as typeof globalThis & {
+                  testSockets?: Map<string, WebSocket>
+                  closedRelay?: WebSocket
+                }
+                const socket = runtime.testSockets?.get('wss://nos.lol/')
+                return socket?.readyState === WebSocket.OPEN && socket !== runtime.closedRelay
+              }),
+            { timeout: 22_000 }
+          )
+          .toBe(true)
+        console.log('LIVE_RELAY_SOCKET_RECOVERY', Math.round(performance.now() - disconnectedAt))
       }
       const from = minute % 2 ? b : a
       const to = minute % 2 ? a : b

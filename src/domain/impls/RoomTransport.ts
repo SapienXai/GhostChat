@@ -427,7 +427,7 @@ export class RoomTransport<T extends Packet> {
         this.accepted.add(key)
         if (this.accepted.size > MAX_RECENT_PACKETS) this.accepted.delete(this.accepted.values().next().value!)
       }
-      this.setStatus('peer-ready')
+      if (this.online) this.setStatus('peer-ready')
       if (message.type === 'Text' || message.type === 'GlobalText') {
         this.sendToPeers(room, JSON.stringify({ ack: envelope.packetId }), [sender])
       }

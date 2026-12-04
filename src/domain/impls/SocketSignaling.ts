@@ -114,7 +114,6 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
 
   private pause = () => {
     clearTimeout(this.timer)
-    if (this.stateValue === 'disconnected') return
     this.stateValue = 'disconnected'
     this.socket.disconnect()
     this.emit('disconnect')

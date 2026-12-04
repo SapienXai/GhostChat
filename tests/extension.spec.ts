@@ -752,17 +752,48 @@ test('migrates page history once, leaves the original intact and synchronizes tw
 
 test('release build exchanges a message over public Artico signaling', async () => {
   test.skip(process.env.GHOSTCHAT_MEASURE !== 'live', 'Set GHOSTCHAT_MEASURE=live to use the public service')
-  test.setTimeout(45_000)
+  const pairs = Number(process.env.GHOSTCHAT_LIVE_MESSAGE_PAIRS ?? 1)
+  const peerPackage = process.env.GHOSTCHAT_DOMAIN_PEER_DIR
+  test.setTimeout(45_000 + pairs * 2_000)
   const verifyWorker = process.env.GHOSTCHAT_RUNTIME_ATTEST === '1'
   const a = await openProfile('ghostchat-rc-a', { verifyWorker })
-  const b = await openProfile('ghostchat-rc-b', { verifyWorker })
+  const b = await openProfile('ghostchat-rc-b', { verifyWorker, package: peerPackage })
   const room = 'live-' + crypto.randomUUID().slice(0, 12)
+  const ready = (page: Page) => expect(page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
+  const elapsed: number[] = []
+  const rate = (index: number) => Math.round(elapsed[Math.ceil(elapsed.length * index) - 1]!)
+  const exchange = async (sender: Page, receiver: Page, body: string) => {
+    const started = performance.now()
+    await sendText(sender, body)
+    const row = (page: Page) => page.locator('[data-message-id]').filter({ hasText: body })
+    await expect(row(receiver)).toHaveCount(1)
+    await expect(peerAcknowledgement(row(sender))).toBeVisible()
+    elapsed.push(performance.now() - started)
+  }
   try {
+    const started = performance.now()
     await Promise.all([openWidget(a.page, room), openWidget(b.page, room)])
-    await expect(a.page.getByText(/^(?:Connected|P2P Ready)$/)).toBeVisible({ timeout: 25_000 })
-    await sendText(a.page, 'GhostChat candidate live verification')
-    await expect(b.page.getByText('GhostChat candidate live verification', { exact: true })).toBeVisible()
-    await expect(peerAcknowledgement(a.page).last()).toBeVisible()
+    await Promise.all([ready(a.page), ready(b.page)])
+    const discoveryMs = Math.round(performance.now() - started)
+    for (let index = 0; index < pairs; index++) {
+      await exchange(a.page, b.page, `GhostChat live A ${index} ${room}`)
+      await exchange(b.page, a.page, `GhostChat live B ${index} ${room}`)
+    }
+    elapsed.sort((first, second) => first - second)
+    const reloadStarted = performance.now()
+    await b.page.reload()
+    await Promise.all([ready(a.page), ready(b.page)])
+    await exchange(b.page, a.page, `GhostChat live reconnect ${room}`)
+    console.log(
+      'LIVE_ARTICO',
+      JSON.stringify({
+        discoveryMs,
+        acknowledged: pairs * 2,
+        p50Ms: rate(0.5),
+        p95Ms: rate(0.95),
+        reloadAndDeliveryMs: Math.round(performance.now() - reloadStarted)
+      })
+    )
   } finally {
     await Promise.all([a.close(), b.close()])
   }
@@ -1312,7 +1343,7 @@ test('exact published Chrome ZIP upgrades in place across two origins', async ()
 test('exact v2 ZIPs interoperate and upgrade in the same profile', async () => {
   const oldZip = process.env.GHOSTCHAT_V2_BASELINE_ZIP
   const newZip = process.env.GHOSTCHAT_CANDIDATE_ZIP
-  test.skip(!oldZip || !newZip, 'Requires exact 0.7.0 and 0.8.0 ZIPs')
+  test.skip(!oldZip || !newZip, 'Requires exact compatible v2 ZIPs')
   test.setTimeout(125_000)
   const signaling = process.env.GHOSTCHAT_MEASURE === 'live' ? undefined : await startSignaling(port)
   const root = await mkdtemp(join(tmpdir(), 'ghostchat-v2-upgrade-'))
@@ -3593,6 +3624,17 @@ test('room fallback consent is off by default and requires the extension setting
     const button = profile.page.getByRole('button', { name: 'Manage connection fallback' })
     await expect(profile.page.getByText('This room uses direct connections.')).toBeVisible()
     await expect(profile.page.getByRole('checkbox', { name: 'Allow connection fallback in this room' })).toHaveCount(0)
+    await profile.page.getByText('Connection diagnostics', { exact: true }).click()
+    await expect(profile.page.getByText('WebRTC v2 / Nostr Unified v1', { exact: true })).toBeVisible()
+    await profile.context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await profile.page.getByRole('button', { name: 'Copy diagnostics', exact: true }).click()
+    await expect(profile.page.getByText('Copied redacted diagnostics.', { exact: true })).toBeVisible()
+    const report = JSON.parse(await profile.page.evaluate(() => navigator.clipboard.readText()))
+    expect(report).toMatchObject({ room: '[redacted]', relayAuthorization: 'off', scope: 'Website' })
+    expect(JSON.stringify(report)).not.toMatch(
+      /ghostchat-test\.example|fixture-secret|private-fragment|candidate:|(?:\d{1,3}\.){3}\d{1,3}/i
+    )
+    await profile.page.getByText('Connection diagnostics', { exact: true }).click()
     const open = profile.context.pages().length
     await button.evaluate((element) => (element as HTMLButtonElement).click())
     expect(profile.context.pages().length).toBe(open)
@@ -3657,9 +3699,9 @@ test('exact unified Website and Global across live WebRTC and relays', async () 
   const hostnames = [room, 'app.' + room, 'www.' + room]
   const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
   try {
-    profiles.push(await openProfile('direct-a', { blockedHosts: ['nos.lol'] }))
+    profiles.push(await openProfile('direct-a', { blockedHosts: ['relay.ditto.pub'] }))
     profiles.push(await openProfile('direct-b'))
-    profiles.push(await openProfile('relay-c', { blockedHosts: ['0.artico.dev', 'relay.ditto.pub'] }))
+    profiles.push(await openProfile('relay-c', { blockedHosts: ['0.artico.dev', 'nostr.oxtr.dev'] }))
     const [a, b, c] = profiles as [(typeof profiles)[number], (typeof profiles)[number], (typeof profiles)[number]]
     const sockets = await Promise.all(profiles.map(({ worker }) => auditRoomSockets(worker)))
     await Promise.all(
@@ -3668,6 +3710,7 @@ test('exact unified Website and Global across live WebRTC and relays', async () 
         await profile.context.route('https://' + hostname + '/**', (route) =>
           route.fulfill({
             body: '<!doctype html><title>Unified smoke synthetic page</title>',
+            headers: { 'Content-Security-Policy': "connect-src 'none'" },
             contentType: 'text/html'
           })
         )
@@ -3728,14 +3771,51 @@ test('exact unified Website and Global across live WebRTC and relays', async () 
   }
 })
 
-test('live rooms with disjoint relay sets keep undelivered messages local', async () => {
+test('a live relay send waits for discovery with Artico unavailable', async () => {
+  test.skip(process.env.GHOSTCHAT_UNIFIED_LIVE !== '1', 'Uses the exact candidate and live public relays')
+  test.setTimeout(70_000)
+  const a = await openProfile('queued-relay-a', { blockedHosts: ['0.artico.dev'] })
+  const b = await openProfile('queued-relay-b', { blockedHosts: ['0.artico.dev'] })
+  const room = 'queued-relay-' + crypto.randomUUID().slice(0, 10)
+  try {
+    await openWidget(a.page, room)
+    await expect(a.page.getByRole('button', { name: 'Review fallback' })).toBeVisible({ timeout: 15_000 })
+    await changeRoomFallback(a, true)
+    const body = 'Synthetic send before recipient discovery'
+    const started = performance.now()
+    await sendText(a.page, body)
+    const sent = a.page.locator('[data-message-id]').filter({ hasText: body })
+    await expect(sent.getByRole('img', { name: 'Sending…' })).toBeVisible()
+    await new Promise((resume) => setTimeout(resume, 5_000))
+    await expect(peerAcknowledgement(sent)).toHaveCount(0)
+    await openWidget(b.page, room)
+    await changeRoomFallback(b, true)
+    await expect(b.page.locator('[data-message-id]').getByText(body, { exact: true })).toHaveCount(1, {
+      timeout: 24_000
+    })
+    await expect(peerAcknowledgement(sent)).toBeVisible({ timeout: 24_000 })
+    console.log('LIVE_RELAY_QUEUED', JSON.stringify({ acknowledgedMs: Math.round(performance.now() - started) }))
+    await sendText(b.page, 'Synthetic relay return ACK')
+    await expect(a.page.locator('[data-message-id]').getByText('Synthetic relay return ACK')).toHaveCount(1, {
+      timeout: 20_000
+    })
+    await expect(
+      peerAcknowledgement(b.page.locator('[data-message-id]').filter({ hasText: 'Synthetic relay return ACK' }))
+    ).toBeVisible({ timeout: 20_000 })
+  } finally {
+    await Promise.all([a.close(), b.close()])
+  }
+})
+
+test('live rooms with disjoint relay sets keep delivery unconfirmed', async () => {
   test.skip(process.env.GHOSTCHAT_UNIFIED_LIVE !== '1', 'Requires live public relays and DNS isolation')
+  test.setTimeout(60_000)
   const profiles: Awaited<ReturnType<typeof openProfile>>[] = []
   try {
     profiles.push(
       await openProfile('disjoint-a', { blockedHosts: ['0.artico.dev', 'nostr.oxtr.dev', 'relay.ditto.pub'] })
     )
-    profiles.push(await openProfile('disjoint-b', { blockedHosts: ['0.artico.dev', 'nos.lol', 'relay.ditto.pub'] }))
+    profiles.push(await openProfile('disjoint-b', { blockedHosts: ['0.artico.dev', 'nos.lol', 'nostr.oxtr.dev'] }))
     const room = 'disjoint-' + crypto.randomUUID().slice(0, 10)
     const taps = await Promise.all(profiles.map(({ worker }) => auditRoomSockets(worker)))
     for (const profile of profiles) {
@@ -3756,8 +3836,10 @@ test('live rooms with disjoint relay sets keep undelivered messages local', asyn
     const [a, b] = profiles
     const value = 'synthetic no overlap ' + crypto.randomUUID()
     await sendText(a!.page, value)
-    await expect(a!.page.locator('[data-message-id]').filter({ hasText: value }).getByText('Local only')).toBeVisible({
-      timeout: 12_000
+    await expect(
+      a!.page.locator('[data-message-id]').filter({ hasText: value }).getByText('Delivery unconfirmed')
+    ).toBeVisible({
+      timeout: 32_000
     })
     await expect(b!.page.locator('[data-message-id]').filter({ hasText: value })).toHaveCount(0)
     await expect(a!.page.getByText('Connected', { exact: true })).toHaveCount(0)

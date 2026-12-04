@@ -16,7 +16,7 @@ import DanmakuContainer from './components/danmaku-container'
 import DanmakuDomain from '@/domain/Danmaku'
 import AppStatusDomain from '@/domain/AppStatus'
 import { cn } from '@/utils'
-import { getCurrentDomainRoomId, GLOBAL_LOBBY_ROOM_ID, parseRoomId, type RoomId } from '@/utils/roomRouting'
+import { GLOBAL_LOBBY_ROOM_ID, parseRoomId, type RoomId } from '@/utils/roomRouting'
 import RoomConnection from './components/room-connection'
 import useExtensionTheme from '@/hooks/useExtensionTheme'
 import VirtualRoomDomain from '@/domain/VirtualRoom'
@@ -117,12 +117,7 @@ export default function App() {
   const themeMode = useExtensionTheme(userInfo?.themeMode)
   const roomKey = scope === 'global' ? 'global' : localRoomId
   const localRoom = parseRoomId(localRoomId)
-  const connectionRoom =
-    scope === 'global'
-      ? GLOBAL_LOBBY_ROOM_ID
-      : localRoom?.type === 'domain' && localRoom.roomId === getCurrentDomainRoomId()
-        ? localRoom.roomId
-        : undefined
+  const connectionRoom = scope === 'global' ? GLOBAL_LOBBY_ROOM_ID : localRoom?.roomId
   const target =
     scope === 'global' ? 'Global lobby' : localRoom?.type === 'domain' ? localRoom.hostname : window.location.hostname
   const composer = useRef<ComposerHandle>(null)

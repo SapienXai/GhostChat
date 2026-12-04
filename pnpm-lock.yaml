@@ -21,7 +21,7 @@ overrides:
 
 patchedDependencies:
   '@rtco/client@0.3.2':
-    hash: ce1711e6755a4a6db4f022f3b31adce42d63abdaebccfa088baaa74a6536b99a
+    hash: 6b3721d4f92e2b60297daf19cb473eaec5d24572ff6725bf7a7254bdc87007cb
     path: patches/@rtco__client@0.3.2.patch
 
 importers:
@@ -81,7 +81,7 @@ importers:
         version: 1.3.2
       '@rtco/client':
         specifier: 0.3.2
-        version: 0.3.2(patch_hash=ce1711e6755a4a6db4f022f3b31adce42d63abdaebccfa088baaa74a6536b99a)
+        version: 0.3.2(patch_hash=6b3721d4f92e2b60297daf19cb473eaec5d24572ff6725bf7a7254bdc87007cb)
       '@tailwindcss/typography':
         specifier: ^0.5.16
         version: 0.5.16(tailwindcss@4.1.7)
@@ -5765,7 +5765,7 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.59.0':
     optional: true
 
-  '@rtco/client@0.3.2(patch_hash=ce1711e6755a4a6db4f022f3b31adce42d63abdaebccfa088baaa74a6536b99a)':
+  '@rtco/client@0.3.2(patch_hash=6b3721d4f92e2b60297daf19cb473eaec5d24572ff6725bf7a7254bdc87007cb)':
     dependencies:
       '@rtco/peer': 0.3.2
       bufferutil: 4.0.9

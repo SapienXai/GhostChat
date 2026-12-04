@@ -27,7 +27,7 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
 
   constructor(
     readonly id: string,
-    url = ARTICO_SIGNALING_URL
+    readonly url = ARTICO_SIGNALING_URL
   ) {
     super()
     this.socket = io(url, {
@@ -114,6 +114,7 @@ export default class SocketSignaling extends EventEmitter<SignalingEvents> {
 
   private pause = () => {
     clearTimeout(this.timer)
+    if (this.stateValue === 'disconnected') return
     this.stateValue = 'disconnected'
     this.socket.disconnect()
     this.emit('disconnect')

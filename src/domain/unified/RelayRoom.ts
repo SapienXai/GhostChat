@@ -1,7 +1,6 @@
 import { getPublicKey, type Event } from 'nostr-tools/pure'
-import { nanoid } from 'nanoid'
 import type { RelayTransport } from '../decentralized/RelayTransport'
-import { isId, relayAvatar, validBody, type RelayInput, type RelayOutput } from './channel'
+import { isId, isKey, relayAvatar, validBody, type RelayInput, type RelayOutput } from './channel'
 import {
   advertise,
   attest,
@@ -16,6 +15,7 @@ import {
 const MAX_PEERS = 8
 const MAX_PENDING = 8
 const FALLBACK_MS = 2600
+const RETRANSMIT_MS = 6000
 const DELIVERY_MS = 20_000
 const LEASE_MS = 55_000
 const ANNOUNCE_MS = 20_000
@@ -32,12 +32,19 @@ type Pending = {
   avatar: string
   token: string
   started: number
-  targets?: Map<string, Event | null>
-  direct: boolean
+  targets?: Map<string, { event: Event; created: number } | null>
   receipts: Set<string>
+  viaRelay?: true
 }
 type Held = { message: NonNullable<ReturnType<typeof readRoomPacket>>; until: number }
-type Seen = { receipt: Event; expires: number; sendUntil: number }
+type Seen = {
+  token: string
+  offered: Set<Session>
+  receipt?: Event
+  expires: number
+  sendUntil: number
+  receivedAt: number
+}
 
 export class RelayRoom {
   readonly sessions = new Set<Session>()
@@ -50,6 +57,7 @@ export class RelayRoom {
   private readonly start = seconds()
   private advertisedAt = 0
   private lastReply = 0
+  private connectedRelays = 0
 
   constructor(
     private readonly topic: string,
@@ -78,11 +86,19 @@ export class RelayRoom {
   add(session: Session) {
     this.sessions.add(session)
     this.send(session, { type: 'peers', keys: [...this.remote.keys()] })
+    this.send(session, { type: 'availability', count: this.connectedRelays })
   }
 
   remove(session: Session) {
     this.sessions.delete(session)
     for (const [id, pending] of this.pending) if (pending.origin === session) this.pending.delete(id)
+    for (const seen of this.seen.values()) seen.offered.delete(session)
+  }
+
+  setAvailability(count: number) {
+    if (count === this.connectedRelays) return
+    this.connectedRelays = count
+    for (const session of this.sessions) this.send(session, { type: 'availability', count })
   }
 
   private send(session: Session, message: RelayOutput) {
@@ -99,6 +115,7 @@ export class RelayRoom {
     if (
       data.type === 'send' &&
       isId(data.id) &&
+      isId(data.token) &&
       validBody(data.body) &&
       typeof data.name === 'string' &&
       data.name.length <= 60
@@ -115,12 +132,26 @@ export class RelayRoom {
         body: data.body,
         name: data.name,
         avatar: relayAvatar(data.avatar),
-        token: nanoid(),
+        token: data.token,
         started: Date.now(),
         targets: this.remote.size ? new Map([...this.remote.keys()].map((key) => [key, null])) : undefined,
-        direct: data.direct === true,
         receipts: new Set()
       })
+    } else if (data.type === 'cancel' && isId(data.id)) {
+      this.pending.delete(session.rtc + ':' + data.id)
+    } else if (data.type === 'received' && isId(data.id) && isKey(data.key)) {
+      const entry = this.seen.get(data.key + ':' + data.id)
+      if (!entry?.offered.has(session)) return
+      entry.offered.clear()
+      entry.receipt = wrapRoomPacket(
+        { type: 'receipt', id: data.id, token: entry.token },
+        this.secret,
+        data.key,
+        this.topic
+      )
+      entry.expires = Date.now() + 145_000
+      entry.sendUntil = Date.now() + DELIVERY_MS
+      this.publish(entry.receipt)
     } else if (data.type === 'receipt' && isId(data.peer) && isId(data.id)) {
       const pending = this.pending.get(session.rtc + ':' + data.id)
       if (!pending || pending.receipts.size >= 32) return
@@ -202,47 +233,55 @@ export class RelayRoom {
     const { author, payload } = message
     if (payload.type === 'receipt') {
       for (const pending of this.pending.values()) {
-        if (payload.id === pending.id && payload.token === pending.token) this.confirm(pending, author)
+        if (payload.id === pending.id && payload.token === pending.token) this.confirm(pending, author, true)
       }
       return
     }
 
     const id = author + ':' + payload.id
+    const now = Date.now()
     let previous = this.seen.get(id)
     if (!previous) {
       if (this.seen.size >= 128) return
-      let accepted = false
-      for (const session of this.sessions) {
-        accepted =
-          this.send(session, {
-            type: 'text',
-            key: author,
-            id: payload.id,
-            body: payload.body,
-            name: payload.name,
-            avatar: payload.avatar ?? ''
-          }) || accepted
-      }
-      if (!accepted) return
-      previous = {
-        receipt: wrapRoomPacket(
+      previous = { token: payload.token, offered: new Set(), expires: now + DELIVERY_MS, sendUntil: 0, receivedAt: now }
+      this.seen.set(id, previous)
+    }
+    if (previous.token !== payload.token) return
+    if (previous.receipt) {
+      if (now - previous.receivedAt >= RETRANSMIT_MS) {
+        previous.receivedAt = now
+        previous.receipt = wrapRoomPacket(
           { type: 'receipt', id: payload.id, token: payload.token },
           this.secret,
           author,
           this.topic
-        ),
-        expires: Date.now() + 145_000,
-        sendUntil: Date.now() + DELIVERY_MS
+        )
       }
-      this.seen.set(id, previous)
+      this.publish(previous.receipt)
+      return
     }
-    this.publish(previous.receipt)
+    for (const session of this.sessions) {
+      if (previous.offered.has(session)) continue
+      if (
+        this.send(session, {
+          type: 'text',
+          key: author,
+          id: payload.id,
+          body: payload.body,
+          name: payload.name,
+          avatar: payload.avatar ?? ''
+        })
+      )
+        previous.offered.add(session)
+    }
   }
 
-  private confirm(pending: Pending | undefined, key: string) {
-    if (!pending?.targets?.delete(key) || pending.targets.size) return
+  private confirm(pending: Pending | undefined, key: string, viaRelay?: true) {
+    if (!pending?.targets?.delete(key)) return
+    if (viaRelay) pending.viaRelay = true
+    if (pending.targets.size) return
     this.pending.delete(pending.origin.rtc + ':' + pending.id)
-    this.send(pending.origin, { type: 'delivery', id: pending.id, delivered: true })
+    this.send(pending.origin, { type: 'delivery', id: pending.id, delivered: true, viaRelay: pending.viaRelay })
   }
 
   tick(now: number, freshSocket = false) {
@@ -262,13 +301,12 @@ export class RelayRoom {
           }
           if (!pending.targets.size) continue
         } else {
-          if (now - pending.started >= (pending.direct ? 8_000 : 4_000)) {
+          if (now - pending.started >= DELIVERY_MS || (pending.receipts.size && now - pending.started >= 4_000)) {
             this.pending.delete(id)
             this.send(pending.origin, {
               type: 'delivery',
               id: pending.id,
-              delivered: pending.receipts.size > 0,
-              local: !pending.direct
+              delivered: pending.receipts.size > 0
             })
           }
           continue
@@ -280,9 +318,9 @@ export class RelayRoom {
       } else if (now - pending.started >= FALLBACK_MS) {
         for (const [key, wrapped] of pending.targets) {
           try {
-            const event =
-              wrapped ??
-              wrapRoomPacket(
+            let outgoing = wrapped
+            if (!outgoing || now - outgoing.created >= RETRANSMIT_MS) {
+              const event = wrapRoomPacket(
                 {
                   type: 'text',
                   id: pending.id,
@@ -296,8 +334,10 @@ export class RelayRoom {
                 this.topic,
                 advertise(this.topic, this.secret)
               )
-            if (!wrapped) pending.targets.set(key, event)
-            this.publish(event)
+              outgoing = { event, created: now }
+              pending.targets.set(key, outgoing)
+            }
+            this.publish(outgoing.event)
           } catch {
             // Invalid elliptic curve points never produce encrypted output or delivery.
           }
@@ -306,7 +346,7 @@ export class RelayRoom {
     }
     for (const [id, seen] of this.seen) {
       if (now >= seen.expires) this.seen.delete(id)
-      else if (now < seen.sendUntil) this.publish(seen.receipt)
+      else if (seen.receipt && now < seen.sendUntil) this.publish(seen.receipt)
     }
   }
 }

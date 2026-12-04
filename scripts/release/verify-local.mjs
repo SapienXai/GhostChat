@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+const commit =
+  process.env.GHOSTCHAT_SOURCE_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+assert.match(commit, /^[a-f0-9]{40}$/)
 const updates = JSON.parse(readFileSync('public/update.json', 'utf8'))
 assert.match(updates.version, /^\d+\.\d+\.\d+$/)
 assert.equal(updates.downloadUrl, updates.downloads.chrome)
@@ -66,6 +69,7 @@ for (const [browser, mv] of Object.entries({ chrome: 3, edge: 3, firefox: 2 })) 
   assert.deepEqual(readEntry(launcher), readFileSync('public/' + launcher))
   const content = readEntry('content-scripts/content.js').toString('utf8')
   assert(content.includes('https://0.artico.dev:443'), `${browser} is missing production signaling`)
+  assert(content.includes(commit), `${browser} is missing build commit ${commit}`)
   assert(!/https?:\/\/(?:127\.0\.0\.1|localhost):\d+/.test(content), `${browser} contains a loopback endpoint`)
   const zip = readFileSync(file)
   console.log(`${browser} MV${mv} ${zip.length} bytes sha256 ${createHash('sha256').update(zip).digest('hex')}`)

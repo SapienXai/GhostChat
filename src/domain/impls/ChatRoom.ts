@@ -30,6 +30,7 @@ const unified = new UnifiedRoom<RoomMessage>(transport, roomId, ({ id, key, name
 })
 
 export const activateWebsiteRelay = unified.setRelayRoom
+export const getWebsiteDiagnostics = unified.diagnostics
 
 const chatRoom: ChatRoom = {
   get peerId() {
@@ -44,19 +45,19 @@ const chatRoom: ChatRoom = {
   setScope(next) {
     if (next === scope) return
     // The domain issues the next join after applying its new scope.
-    unified.setRelayRoom()
+    unified.reset()
     transport.leaveRoom()
     scope = next
   },
   setLocalRoomId(next) {
     if (next === localRoomId) return
-    unified.setRelayRoom()
+    unified.reset()
     localRoomId = next
     if (scope === 'local') transport.switchRoom()
   },
   joinRoom: transport.joinRoom,
   leaveRoom: () => {
-    unified.setRelayRoom()
+    unified.reset()
     transport.leaveRoom()
   },
   sendMessage: unified.sendMessage,

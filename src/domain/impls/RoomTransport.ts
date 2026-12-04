@@ -48,6 +48,8 @@ interface Pending {
 }
 
 const PROFILE_TIMEOUT_MS = 25_000
+const PROFILE_RETRY_MS = [500, 1_500, 4_000]
+const DISCOVERY_RETRY_MS = [4_000, 12_000]
 const MAX_PENDING = 32
 const MAX_RECENT_PACKETS = 2048
 const MAX_PEER_PACKETS = 400
@@ -57,10 +59,13 @@ export class RoomTransport<T extends Packet> {
   private active?: ReturnType<Peer['openRoom']>
   private requested = false
   private status: RoomStatus = 'offline'
+  private lastFailure?: string
   private retry?: ReturnType<typeof setTimeout>
   private rediscovery?: ReturnType<typeof setTimeout>
   private attempts = 0
-  private readonly profileTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private discoveryAttempt = 0
+  private readonly profileTimers = new Map<string, ReturnType<typeof setTimeout>[]>()
+  private readonly profiles = new Map<string, string>()
   private readonly readyPeers = new Set<string>()
   private readonly accepted = new Set<string>()
   private readonly identities = new Map<string, string>()
@@ -68,7 +73,7 @@ export class RoomTransport<T extends Packet> {
   private readonly pending = new Map<string, Pending>()
 
   constructor(
-    private readonly peer: Pick<Peer, 'id' | 'state' | 'acquire' | 'release' | 'on' | 'off' | 'openRoom'>,
+    private readonly peer: Pick<Peer, 'id' | 'url' | 'state' | 'acquire' | 'release' | 'on' | 'off' | 'openRoom'>,
     private readonly currentRoomId: () => string,
     private readonly parse: (value: unknown) => T | null
   ) {}
@@ -77,16 +82,38 @@ export class RoomTransport<T extends Packet> {
     return this.peer.id
   }
 
-  get hasConfirmedPeers() {
-    return this.identities.size > 0
+  get confirmedPeers() {
+    return [...this.identities.keys()]
+  }
+  get discoveredPeers() {
+    return this.active?.peerIds ?? []
+  }
+  get awaitingDiscovery() {
+    return this.requested && !this.active
+  }
+
+  async diagnostics(includeConnections: boolean) {
+    const active = this.active
+    const connections = includeConnections ? ((await active?.room.connectionDiagnostics()) ?? []) : []
+    return {
+      endpoint: this.peer.url,
+      signaling: this.peer.state,
+      roomStatus: this.status,
+      discovered: active?.peerIds.length ?? 0,
+      connections,
+      profileReady: this.identities.size,
+      profilePending: this.profileTimers.size,
+      lastFailure: this.lastFailure ?? null
+    }
   }
 
   joinRoom = () => {
     if (this.requested) return
     this.requested = true
     this.setStatus(this.online ? 'connecting' : 'offline')
-    this.peer.on('connect', this.connect)
+    this.peer.on('connect', this.onSignalingReady)
     globalThis.addEventListener?.('pageshow', this.onPageShow)
+    globalThis.document?.addEventListener('visibilitychange', this.onVisibility)
     this.peer.on('disconnect', this.onDisconnect)
     this.peer.on('error', this.onPeerError)
     this.peer.acquire()
@@ -95,6 +122,7 @@ export class RoomTransport<T extends Packet> {
 
   switchRoom() {
     this.accepted.clear()
+    this.lastFailure = undefined
     this.cancelRecovery()
     this.attempts = 0
     this.closeRoom()
@@ -109,8 +137,9 @@ export class RoomTransport<T extends Packet> {
     this.attempts = 0
     this.closeRoom()
     this.setStatus('offline')
-    this.peer.off('connect', this.connect)
+    this.peer.off('connect', this.onSignalingReady)
     globalThis.removeEventListener?.('pageshow', this.onPageShow)
+    globalThis.document?.removeEventListener('visibilitychange', this.onVisibility)
     this.peer.off('disconnect', this.onDisconnect)
     this.peer.off('error', this.onPeerError)
     this.peer.release()
@@ -158,18 +187,21 @@ export class RoomTransport<T extends Packet> {
 
   private scheduleDiscovery() {
     this.cancelDiscovery()
-    if (!this.active || this.identities.size) return
+    if (!this.active || this.peer.state !== 'ready') return
+    const initial = DISCOVERY_RETRY_MS[this.discoveryAttempt]
+    if (initial === undefined && this.identities.size) return
     // Artico only notifies existing members, and join has no server acknowledgement.
     this.rediscovery = setTimeout(
       () => {
         this.rediscovery = undefined
-        if (!this.identities.size && !this.readyPeers.size && !this.retry && this.peer.state === 'ready') {
+        if (initial !== undefined) this.discoveryAttempt++
+        if (!this.profileTimers.size && !this.retry && this.peer.state === 'ready') {
           recordNetworkEvent('room-reannounce')
           this.active?.reannounce()
         }
         this.scheduleDiscovery()
       },
-      35_000 + Math.random() * 5_000
+      initial === undefined ? 35_000 + Math.random() * 5_000 : initial + Math.random() * 2_000
     )
   }
 
@@ -180,6 +212,17 @@ export class RoomTransport<T extends Packet> {
 
   private onPageShow = (event: PageTransitionEvent) => {
     if (event.persisted && !this.identities.size) this.recover()
+  }
+  private onVisibility = () => {
+    if (document.visibilityState === 'visible' && !this.identities.size && !this.rediscovery) this.recover()
+  }
+  private onSignalingReady = () => {
+    if (!this.active) return this.connect()
+    // Signaling is independent of established data channels.
+    this.active.reannounce()
+    this.discoveryAttempt = 0
+    this.setStatus(this.identities.size ? 'peer-ready' : this.readyPeers.size ? 'handshaking' : 'joined')
+    this.scheduleDiscovery()
   }
 
   onReady = (callback: Events<T>['ready']) => {
@@ -248,6 +291,9 @@ export class RoomTransport<T extends Packet> {
     if (!withinWireLimit(wire) || (confirm && this.pending.size >= MAX_PENDING)) return 'unconfirmed'
     if (!room || !targets.length) return 'local'
     if (!confirm) {
+      if (parsed.type === 'SyncUser') {
+        for (const id of targets) if (!this.identities.has(id)) this.profiles.set(id, wire)
+      }
       this.sendToPeers(room, wire, targets)
       return 'unconfirmed'
     }
@@ -286,8 +332,12 @@ export class RoomTransport<T extends Packet> {
     if (this.active || !this.requested || this.peer.state !== 'ready') return
     this.setStatus('signaling-ready')
     try {
-      this.active = this.peer.openRoom(this.currentRoomId(), () => this.recover())
+      this.active = this.peer.openRoom(this.currentRoomId(), () => {
+        this.lastFailure = 'WebRTC negotiation timed out'
+        this.recover()
+      })
     } catch {
+      this.lastFailure = 'Could not open the WebRTC room'
       this.events.emit('error', new Error('Could not join chat room'))
       this.recover()
       return
@@ -302,20 +352,27 @@ export class RoomTransport<T extends Packet> {
       this.readyPeers.add(id)
       if (!this.identities.size) this.setStatus('handshaking')
       recordNetworkEvent('channel-open')
-      this.profileTimers.set(
-        id,
+      this.profileTimers.set(id, [
         setTimeout(() => {
           if (this.active?.room !== room || this.identities.has(id)) return
+          this.lastFailure = 'Peer profile handshake timed out'
           recordNetworkEvent('profile-timeout')
           this.removePeer(id)
           room.closePeer(id)
           this.recover()
-        }, PROFILE_TIMEOUT_MS)
-      )
+        }, PROFILE_TIMEOUT_MS),
+        ...PROFILE_RETRY_MS.map((delay) =>
+          setTimeout(() => {
+            const profile = this.profiles.get(id)
+            if (profile && this.active?.room === room) this.sendToPeers(room, profile, [id])
+          }, delay)
+        )
+      ])
       this.events.emit('join', id)
     })
     room.on('leave', (id) => {
       if (this.active?.room !== room) return
+      if (this.identities.has(id)) this.lastFailure = 'WebRTC data channel closed'
       this.removePeer(id)
       this.recover()
       if (!this.identities.size) this.scheduleDiscovery()
@@ -326,6 +383,7 @@ export class RoomTransport<T extends Packet> {
       this.recover()
     })
     recordNetworkEvent('room-joined')
+    this.discoveryAttempt = 0
     this.setStatus('joined')
     this.events.emit('ready', room.id)
     this.scheduleDiscovery()
@@ -384,8 +442,9 @@ export class RoomTransport<T extends Packet> {
     if (identity === undefined) {
       if (message.type !== 'SyncUser') return false
       this.identities.set(sender, message.userId)
+      const profile = this.profiles.get(sender)
+      if (profile && this.active) this.sendToPeers(this.active.room, profile, [sender])
       this.clearProfileTimer(sender)
-      this.cancelDiscovery()
       recordNetworkEvent('profile-ready')
       this.cancelRecovery()
       this.attempts = 0
@@ -417,15 +476,26 @@ export class RoomTransport<T extends Packet> {
   }
 
   private clearProfileTimer(id: string) {
-    clearTimeout(this.profileTimers.get(id))
+    this.profileTimers.get(id)?.forEach((timer) => clearTimeout(timer))
     this.profileTimers.delete(id)
+    this.profiles.delete(id)
   }
 
   private removePeer(id: string) {
     this.clearProfileTimer(id)
     const wasReady = this.readyPeers.delete(id)
     this.identities.delete(id)
-    if (!this.identities.size && this.active) this.setStatus(this.readyPeers.size ? 'handshaking' : 'joined')
+    if (!this.identities.size && this.active) {
+      this.setStatus(
+        !this.online
+          ? 'offline'
+          : this.peer.state !== 'ready'
+            ? 'reconnecting'
+            : this.readyPeers.size
+              ? 'handshaking'
+              : 'joined'
+      )
+    }
     this.rate.delete(id)
     for (const [packetId, pending] of this.pending) {
       if (pending.targets.delete(id) && pending.targets.size === 0) this.finish(packetId, 'unconfirmed')
@@ -438,12 +508,14 @@ export class RoomTransport<T extends Packet> {
 
   private onDisconnect = () => {
     this.cancelRecovery()
+    this.cancelDiscovery()
     this.attempts = 0
-    this.closeRoom()
-    this.setStatus(this.online ? 'reconnecting' : 'offline')
+    if (!this.online) this.setStatus('offline')
+    else if (!this.identities.size) this.setStatus('reconnecting')
   }
   private onPeerError = (error: Error) => {
-    this.setStatus(this.online ? 'reconnecting' : 'offline')
+    this.lastFailure = 'Artico signaling unavailable'
+    if (!this.identities.size) this.setStatus(this.online ? 'reconnecting' : 'offline')
     this.events.emit('error', error)
   }
 

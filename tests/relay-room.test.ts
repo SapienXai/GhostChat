@@ -35,7 +35,7 @@ async function setup() {
 }
 
 test('signed messages that arrive before discovery are released once by the matching advertiser', async () => {
-  const { listeners, published, topic, room, local, output } = await setup()
+  const { listeners, published, topic, room, local, output, tab } = await setup()
   const sender = generateSecretKey()
   const other = generateSecretKey()
   const incoming = { type: 'text', id: 'early', name: 'test', body: 'synthetic', token: 'token' } as const
@@ -46,6 +46,8 @@ test('signed messages that arrive before discovery are released once by the matc
   listeners.get('t')!(advertise(topic, sender))
   listeners.get('p')!(message)
   assert.equal(output.filter(({ type }) => type === 'text').length, 1)
+  assert(!published.some((event) => event.kind === 1059))
+  room.onInput(tab, { type: 'received', id: incoming.id, key: getPublicKey(sender) })
   const receipt = published.find((event) => event.kind === 1059)!
   assert.deepEqual(readRoomPacket(receipt, sender, getPublicKey(sender), topic, seconds())?.payload, {
     type: 'receipt',
@@ -73,7 +75,7 @@ test('first send waits for discovery and an early direct receipt clears only its
   const { listeners, published, topic, room, local, output, tab } = await setup()
   const direct = generateSecretKey()
   const other = generateSecretKey()
-  room.onInput(tab, { type: 'send', id: 'first', body: 'synthetic', name: 'test', avatar: '', direct: true })
+  room.onInput(tab, { type: 'send', id: 'first', body: 'synthetic', name: 'test', avatar: '', token: 'stable-token' })
   room.onInput(tab, { type: 'receipt', id: 'first', peer: 'direct-rtc' })
   room.onInput(tab, {
     type: 'verify',
@@ -88,6 +90,7 @@ test('first send waits for discovery and an early direct receipt clears only its
   assert.equal(deliveries.length, 1)
   assert.equal(deliveries[0]!.tags[0]![1], getPublicKey(other))
   const payload = readRoomPacket(deliveries[0]!, other, getPublicKey(other), topic, seconds())!.payload
+  assert.equal(payload.token, 'stable-token')
   listeners.get('p')!(wrapRoomPacket({ type: 'receipt', id: 'first', token: payload.token }, direct, local, topic))
   assert(!output.some((row) => row.type === 'delivery' && row.delivered))
   listeners.get('p')!(wrapRoomPacket({ type: 'receipt', id: 'first', token: payload.token }, other, local, topic))

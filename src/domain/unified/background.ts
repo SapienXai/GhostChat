@@ -3,7 +3,7 @@ import { createStore, get, update } from 'idb-keyval'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { createDomainRoomId, GLOBAL_LOBBY_ROOM_ID, type RoomId } from '@/utils/roomRouting'
 import { parseWebUrl } from '@/utils/sharedSiteInfo'
-import { RELAYS, RelayTransport } from '../decentralized/RelayTransport'
+import { RELAYS, RelayTransport, type RelayStatus } from '../decentralized/RelayTransport'
 import { consentKey, isId, ROOM_RELAY_PORT, type RelayInput } from './channel'
 import { roomSecret, topicFor } from './protocol'
 import { RelayRoom, type Session } from './RelayRoom'
@@ -33,6 +33,7 @@ export function installUnifiedRooms() {
   const opening = new Map<RoomId, Promise<RelayRoom | undefined>>()
   const generation = new Map<RoomId, number>()
   let relays: RelayTransport[] = []
+  const relayStates = new Map<string, RelayStatus>()
   let heartbeat: ReturnType<typeof setInterval> | undefined
 
   function tick(freshSocket = false) {
@@ -44,6 +45,7 @@ export function installUnifiedRooms() {
     if (rooms.size || opening.size) return
     relays.forEach((relay) => relay.close())
     relays = []
+    relayStates.clear()
     clearInterval(heartbeat)
     heartbeat = undefined
   }
@@ -76,12 +78,17 @@ export function installUnifiedRooms() {
         relays = RELAYS.map(
           (url) =>
             new RelayTransport(url, (state) => {
+              const previous = relayStates.get(url)
+              if (previous === state) return
+              relayStates.set(url, state)
+              for (const room of rooms.values()) room.setAvailability(availableRelays())
               if (state === 'subscribed') tick(true)
             })
         )
         heartbeat = setInterval(tick, 1000)
       }
       const room = new RelayRoom(topic, secret, relays)
+      room.setAvailability(availableRelays())
       rooms.set(id, room)
       return room
     })().finally(() => {
@@ -91,6 +98,10 @@ export function installUnifiedRooms() {
     })
     opening.set(id, task)
     return task
+  }
+
+  function availableRelays() {
+    return [...relayStates.values()].filter((state) => state === 'subscribed').length
   }
 
   browser.storage.onChanged.addListener((changes, area) => {

@@ -18,6 +18,7 @@ export type NetworkEvent =
   | 'profile-timeout'
   | 'room-reannounce'
   | 'peer-lost'
+  | 'delivery-queued'
   | 'delivery-acknowledged'
   | 'delivery-unconfirmed'
 

@@ -22,6 +22,7 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
       started: boolean
       outgoing: boolean
       negotiated?: boolean
+      competing?: { id: string; candidates: InSignalMessage[] }
     }
   >()
   onTimeout?: (peerId: string) => void
@@ -41,6 +42,9 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
   }
   get state() {
     return this.transport.state
+  }
+  get peerIds() {
+    return [...this.sessions.keys()]
   }
   connect() {}
   disconnect() {
@@ -84,16 +88,29 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
 
   private onSignal = (message: InSignalMessage) => {
     if (!message.session.startsWith(`room:${this.roomId}:call:`)) return
+    const existing = this.sessions.has(message.source)
     let session = this.reserve(message.source)
     if (!session) return
+    if (!existing) recordNetworkEvent('remote-discovered')
     const offer = message.signal.type === 'sdp' && message.signal.data.type === 'offer'
+    if (session.outgoing && !session.negotiated && this.id > message.source && session.id !== message.session) {
+      if (message.signal.type === 'candidate') {
+        session.competing ??= { id: message.session, candidates: [] }
+        const competing = session.competing
+        if (competing.id === message.session && competing.candidates.length < MAX_PENDING_ICE_CANDIDATES)
+          competing.candidates.push(message)
+        return
+      }
+    }
     if (session.outgoing && offer && session.id !== message.session) {
       if (session.negotiated || this.id < message.source || !this.onReplace) return
       // The larger ID yields to the other offer. Close the old Artico Call before admitting its replacement.
+      const competing = session.competing
       this.onReplace(message.source)
       this.forget(message.source)
       session = this.reserve(message.source)
       if (!session) return
+      if (competing?.id === message.session) session.candidates = competing.candidates
     }
     if (session.id && session.id !== message.session) {
       if (session.started || !offer) return
@@ -122,6 +139,7 @@ export class RoomSignaling extends EventEmitter<SignalingEvents> implements Sign
     clearTimeout(session.timer)
     session.timer = undefined
     session.negotiated = true
+    session.competing = undefined
   }
 
   forget(peerId: string) {
@@ -179,6 +197,9 @@ export default class Peer extends SocketSignaling {
       room.on('leave', (peerId) => signaling.forget(peerId))
       return {
         room,
+        get peerIds() {
+          return signaling.peerIds
+        },
         reannounce: () => signaling.join(roomId),
         close: () => {
           room.leave()

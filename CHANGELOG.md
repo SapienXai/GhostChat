@@ -5,6 +5,13 @@ All notable changes to GhostChat will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.2] — Candidate
+
+- Retry initial Website and Global discovery sooner and preserve healthy WebRTC channels when Artico reconnects.
+- Queue pending messages during connection setup and retry eligible short text through the authorized room relay. Delivery requires a recipient acknowledgement.
+- Offer relay fallback from chat with room-specific confirmation and revocation in extension settings.
+- Add local diagnostics with build and protocol information, ICE and channel state, delivery counters, and a redacted clipboard export.
+
 ## [0.5.1] - 2025-01-XX
 
 ### Added

@@ -91,9 +91,36 @@ test('room switches cancel stale pending sends and acknowledgements are scoped t
   assert.deepEqual(states, ['acknowledged', 'unconfirmed'])
   assert.equal(peer.rooms[1].sent.length, 0)
   assert.equal(transport.sendMessage(message, undefined, true), 'local')
+  peer.state = 'disconnected'
   peer.emit('disconnect')
+  peer.state = 'ready'
   peer.emit('connect')
-  assert.equal(peer.rooms[2].id, 'room-b')
+  assert.equal(peer.rooms.length, 2)
+  assert.equal(peer.rooms[1].announceCount, 1)
+  transport.leaveRoom()
+})
+
+test('initial rediscovery is bounded and a signaling reconnect keeps a confirmed channel', (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const peer = new TestPeer()
+  const transport = new RoomTransport(peer as unknown as Peer, () => 'room-a', parseChatMessage)
+  const states: string[] = []
+  transport.onStatus((state) => states.push(state))
+  transport.joinRoom()
+  const room = peer.rooms[0]
+  context.mock.timers.tick(6_000)
+  assert.equal(room.announceCount, 1)
+  room.emit('join', 'remote-peer')
+  room.emit('message', packet('presence', presence), 'remote-peer')
+  peer.state = 'disconnected'
+  peer.emit('disconnect')
+  assert.equal(states.at(-1), 'peer-ready')
+  assert.equal(transport.sendMessage({ ...text, peerId: peer.id }, undefined, true), 'sending')
+  peer.state = 'ready'
+  peer.emit('connect')
+  assert.equal(peer.rooms.length, 1)
+  assert.equal(room.announceCount, 2)
+  assert.deepEqual(room.closed, [])
   transport.leaveRoom()
 })
 

@@ -37,13 +37,14 @@ const unified = new UnifiedRoom<RoomMessage>(
 )
 
 export const activateGlobalRelay = unified.setRelayRoom
+export const getGlobalDiagnostics = unified.diagnostics
 
 export const VirtualRoomImpl = VirtualRoomExtern.impl({
   peerId: transport.peerId,
   roomId,
   joinRoom: transport.joinRoom,
   leaveRoom: () => {
-    unified.setRelayRoom()
+    unified.reset()
     transport.leaveRoom()
   },
   sendMessage: unified.sendMessage,

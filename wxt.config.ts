@@ -1,9 +1,19 @@
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { defineConfig } from 'wxt'
 import react from '@vitejs/plugin-react'
 import { name, displayName, homepage, version } from './package.json'
 import svgr from 'vite-plugin-svgr'
 import tailwindcss from '@tailwindcss/vite'
+
+function buildCommit() {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    const archivedCommit = process.env.GHOSTCHAT_SOURCE_COMMIT
+    return archivedCommit && /^[a-f0-9]{40}$/.test(archivedCommit) ? archivedCommit : 'unavailable'
+  }
+}
 
 export default defineConfig({
   srcDir: path.resolve('src'),
@@ -71,7 +81,8 @@ export default defineConfig({
   vite: (env) => ({
     define: {
       __DEV__: env.mode === 'development',
-      __NAME__: JSON.stringify(name)
+      __NAME__: JSON.stringify(name),
+      __BUILD_COMMIT__: JSON.stringify(buildCommit())
     },
     plugins: [
       react(),

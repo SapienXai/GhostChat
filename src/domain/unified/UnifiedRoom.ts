@@ -34,6 +34,7 @@ type Pending<T> = {
   receipts: Set<string>
   relay?: Extract<RelayInput, { type: 'send' }>
   forwarded: boolean
+  acknowledged?: true
 }
 
 const MAX_PENDING = 8
@@ -192,7 +193,9 @@ export class UnifiedRoom<T extends Packet> {
     if (!relay && !knownPeers.length && !this.direct.awaitingDiscovery && !this.direct.confirmedPeers.length) {
       return this.direct.sendMessage(message, target, confirm)
     }
-    if (this.pending.size >= MAX_PENDING) return 'unconfirmed'
+    if (this.pending.size >= MAX_PENDING) {
+      return this.direct.confirmedPeers.length ? this.direct.sendMessage(message, undefined, true) : 'unconfirmed'
+    }
     const pending: Pending<T> = {
       message,
       relay,
@@ -233,8 +236,12 @@ export class UnifiedRoom<T extends Packet> {
     if (!pending) return
     if (!pending.receipts.has(peer)) this.counts.directReceipts++
     pending.receipts.add(peer)
-    if (!pending.relay) this.finish(id, 'acknowledged')
-    else if (pending.forwarded) this.write({ type: 'receipt', id, peer })
+    if (!pending.relay) {
+      this.finish(id, 'acknowledged')
+      return
+    }
+    if (pending.forwarded) this.write({ type: 'receipt', id, peer })
+    this.acknowledge(id, pending)
   }
 
   private forward(pending: Pending<T>) {
@@ -250,10 +257,22 @@ export class UnifiedRoom<T extends Packet> {
     this.pending.delete(id)
     clearTimeout(pending.timer)
     if (pending.forwarded) this.write({ type: 'cancel', id })
-    if (state === 'acknowledged') this.counts.acknowledged++
-    else this.counts.unconfirmed++
-    recordNetworkEvent(state === 'acknowledged' ? 'delivery-acknowledged' : 'delivery-unconfirmed')
+    if (state === 'acknowledged') {
+      this.acknowledge(id, pending)
+      return
+    }
+    if (pending.acknowledged) return
+    this.counts.unconfirmed++
+    recordNetworkEvent('delivery-unconfirmed')
     this.events.emit('delivery', { id, state })
+  }
+
+  private acknowledge(id: string, pending: Pending<T>) {
+    if (pending.acknowledged) return
+    pending.acknowledged = true
+    this.counts.acknowledged++
+    recordNetworkEvent('delivery-acknowledged')
+    this.events.emit('delivery', { id, state: 'acknowledged' })
   }
 
   private setRelayAuthorization(state: 'off' | 'allowed') {

@@ -28,6 +28,7 @@ jobs:
         run: node -e 'if (require("./package.json").version !== process.env.EXPECTED_VERSION) process.exit(1)'
       - run: pnpm release:build-all
       - run: pnpm release:verify-local
+      - run: pnpm release:prepare-extras
       - uses: actions/upload-artifact@v4
         with:
           name: release-artifacts
@@ -35,5 +36,14 @@ jobs:
             .output/ghost-chat-*-chrome.zip
             .output/ghost-chat-*-edge.zip
             .output/ghost-chat-*-firefox.zip
+          include-hidden-files: true
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-and-review
+          path: |
+            .output/GhostChat-*-Physical-Acceptance.zip
+            .output/ghost-chat-*-amo-source.zip
+            .output/SHA256SUMS.txt
           include-hidden-files: true
           if-no-files-found: error

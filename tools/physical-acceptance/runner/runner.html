@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GhostChat Physical Acceptance</title>
+    <link rel="stylesheet" href="ui.css" />
+    <script type="module" src="runner.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>GhostChat acceptance</h1>
+      <p>
+        Create an invite on computer A and paste it into the runner on the other computer. Use a fresh invite for each
+        scenario.
+      </p>
+      <form id="setup">
+        <label for="invite">Test invitation</label>
+        <div class="row">
+          <input
+            id="invite"
+            name="invite"
+            pattern="[A-Fa-f0-9]{32}"
+            spellcheck="false"
+            autocomplete="off"
+            required
+            aria-describedby="invite-help"
+          />
+          <button id="create" type="button">New invite</button>
+          <button id="copy" type="button" command="--copy" commandfor="invite">Copy invite</button>
+        </div>
+        <p id="invite-help" class="hint">Share the invite only with the test participants.</p>
+        <div class="columns">
+          <div class="field">
+            <label for="role">Computer</label>
+            <select id="role" name="role">
+              <option>A</option>
+              <option>B</option>
+              <option>C</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="version">Installed GhostChat</label>
+            <select id="version" name="version">
+              <option value="0.12.2 unpacked">0.12.2 unpacked</option>
+              <option value="0.12.1 Chrome Web Store">0.12.1 Chrome Web Store</option>
+              <option value="other">Other or unknown</option>
+            </select>
+          </div>
+        </div>
+        <div class="columns">
+          <div class="field">
+            <label for="scenario">Scenario</label>
+            <select id="scenario" name="scenario">
+              <option value="same-wifi">Same Wi-Fi</option>
+              <option value="different-networks">Different internet connections</option>
+              <option value="hotspot">Wi-Fi and mobile hotspot</option>
+              <option value="mixed-store">Store and candidate</option>
+              <option value="apex-subdomain">Apex and subdomain</option>
+              <option value="isolation">Different websites</option>
+              <option value="restart">Browser restart</option>
+              <option value="network-switch">Network switching</option>
+              <option value="artico-off">Signaling blocked</option>
+              <option value="ice-off">Direct connection blocked externally</option>
+              <option value="relay-interruption">Relay interruption</option>
+              <option value="three-peers">Three computers</option>
+              <option value="consent">Fallback consent on or off</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="variant">Local website</label>
+            <select id="variant" name="variant">
+              <option value="apex">Apex</option>
+              <option value="subdomain">Subdomain</option>
+              <option value="isolated">Different website</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="size">Messages per computer</label>
+          <select id="size" name="size">
+            <option>50</option>
+            <option>10</option>
+            <option>3</option>
+          </select>
+        </div>
+        <button class="primary" type="submit">Open test website</button>
+      </form>
+
+      <section aria-labelledby="run-heading">
+        <h2 id="run-heading">Run the test</h2>
+        <p id="instructions">
+          On each test website, open the ghost widget and exchange one ordinary Website message. Return here to start
+          the batch. Chrome shows a debugging notice for the test tab.
+        </p>
+        <label class="check"
+          ><input id="manual" type="checkbox" disabled /> I checked ordinary Website messaging first.</label
+        >
+        <div class="row">
+          <button id="back" type="button" disabled>Show test website</button>
+          <button id="run" class="primary" type="button" disabled>Start batch</button>
+          <button id="stop" type="button" disabled>Stop and close test website</button>
+        </div>
+        <p id="status" role="status">Open the test website to begin.</p>
+        <output id="metrics" aria-label="Live test measurements"></output>
+        <p><button id="download" type="button" disabled>Download redacted report</button></p>
+      </section>
+
+      <section aria-labelledby="compare-heading">
+        <h2 id="compare-heading">Compare participant reports</h2>
+        <p>Open the saved reports for the same invitation. Comparison happens on this computer.</p>
+        <label
+          >Participant report files <input id="files" type="file" accept="application/json,.json" multiple
+        /></label>
+        <pre id="comparison" role="status"></pre>
+      </section>
+    </main>
+  </body>
+</html>

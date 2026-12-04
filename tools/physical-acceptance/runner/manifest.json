@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "GhostChat Physical Acceptance",
+  "short_name": "GhostChat Acceptance",
+  "version": "1.0.0",
+  "minimum_chrome_version": "125",
+  "description": "Run an explicitly started, isolated GhostChat acceptance test on this computer.",
+  "permissions": ["debugger", "declarativeNetRequest"],
+  "action": { "default_popup": "launcher.html" },
+  "incognito": "not_allowed",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'none'"
+  }
+}

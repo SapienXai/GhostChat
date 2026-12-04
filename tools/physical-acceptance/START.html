@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Start GhostChat physical acceptance</title>
+    <link rel="stylesheet" href="guide.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Test GhostChat on two computers</h1>
+      <p>Use this kit on both computers. The runner sends the batch automatically and saves a local report.</p>
+      <section>
+        <h2>First smoke test</h2>
+        <p>
+          On both computers, open <code>chrome://extensions</code>. Record the enabled GhostChat version and whether it
+          is from the Chrome Web Store or loaded unpacked. Open the same website and the ghost widget on both computers.
+          Confirm that each sees the other, then send one ordinary message each way. Repeat with one computer connected
+          through a mobile hotspot. Record who could see whom and whether the two messages arrived. If available, copy
+          GhostChat’s redacted diagnostics from
+          <strong>Room options → Connection privacy → Connection diagnostics</strong>.
+        </p>
+      </section>
+      <section>
+        <h2>Install once on each computer</h2>
+        <ol>
+          <li>Unzip the acceptance kit and open Chrome with a new disposable profile.</li>
+          <li>
+            Open <code>chrome://extensions</code>. Turn on <strong>Developer mode</strong>. Click
+            <strong>Load unpacked</strong> and select <strong>GhostChat-0.12.2</strong>. Use one GhostChat installation
+            per test profile.
+          </li>
+          <li>
+            Click <strong>Load unpacked</strong> again and select <strong>Acceptance-Runner</strong>. In Chrome’s
+            Extensions menu, click <strong>GhostChat Physical Acceptance</strong>, then
+            <strong>Open acceptance runner</strong>.
+          </li>
+        </ol>
+        <p>
+          The helper uses Chrome’s debugger to type fixed test messages only in the generated Website room for the
+          invite. Chrome displays a debugging notice. Leave the notice alone until the test finishes. The test website
+          is created locally from the invite and uses GhostChat’s normal network. Use the helper only in the disposable
+          profile.
+        </p>
+      </section>
+      <section>
+        <h2>Run and share results</h2>
+        <ol>
+          <li>
+            Computer A clicks <strong>New invite</strong> and sends the invite to B. Paste the same invite into B’s
+            runner and choose computer <strong>B</strong>. Select the same scenario and message count on both computers.
+          </li>
+          <li>
+            Click <strong>Open test website</strong> on both. Open the ghost widget, join Website chat, and exchange one
+            ordinary message. Return to the runner, check the ordinary-message box and click
+            <strong>Start batch</strong> on both.
+          </li>
+          <li>
+            Keep both test tabs open until both batches finish. Click <strong>Download redacted report</strong> on both
+            computers. Open both reports in either runner’s comparison section and share the reports and network setup
+            with the release owner. Click <strong>Stop and close test website</strong> when finished.
+          </li>
+        </ol>
+        <p>Use 50 messages per computer for each primary network setup. Use a fresh invitation for every new run.</p>
+      </section>
+      <section>
+        <h2>Additional release checks</h2>
+        <dl>
+          <dt><strong>Same Wi-Fi, different providers, and mobile hotspot</strong></dt>
+          <dd>
+            Repeat 50 messages per computer for each setup. Record whether each endpoint is physically separate and
+            whether a VPN was in use.
+          </dd>
+          <dt><strong>Store and candidate</strong></dt>
+          <dd>
+            For this separate run, install Store 0.12.1 on one tester’s disposable profile instead of the candidate.
+            Verify Website using the runner. Verify Global manually with short synthetic messages. Global is a public
+            lobby.
+          </dd>
+          <dt><strong>Apex, subdomain, isolation, and third peer</strong></dt>
+          <dd>
+            Choose Apex on one endpoint and Subdomain on the other. For an isolation run choose Different website on one
+            endpoint and send the manual probes first. Add computer C for the three-computer scenario and share the same
+            invite with C.
+          </dd>
+          <dt><strong>Browser restart and network switch</strong></dt>
+          <dd>
+            Do the manual exchange first, restart Chrome or move one computer to another network, and verify a second
+            manual exchange. For browser restart, reopen the same invitation before running its first batch. Record the
+            time to the first confirmed message after the change.
+          </dd>
+          <dt><strong>Signaling blocked, direct failure, and relay interruption</strong></dt>
+          <dd>
+            The Signaling blocked scenario requests a browser-local block on GhostChat’s Artico host. Confirm the widget
+            reports reconnection before proceeding. For relay fallback both testers must open
+            <strong>Room options → Connection privacy → Manage connection fallback</strong> and explicitly authorize
+            that Website room. Record when it connects and what happens after revocation. Direct ICE impairment and
+            relay interruption require a controlled network change or an engineer’s test setup. Mark these checks NOT
+            TESTED if the failure could not be applied or confirmed.
+          </dd>
+        </dl>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,122 @@
+:root {
+  color-scheme: light dark;
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+}
+body {
+  margin: 0;
+  background: light-dark(#f5f7fa, #11141b);
+  color: light-dark(#182130, #e6edfa);
+}
+main {
+  box-sizing: border-box;
+  max-width: 44rem;
+  margin: auto;
+  padding: 2rem 1rem 3rem;
+}
+h1,
+h2 {
+  line-height: 1.15;
+  margin: 0 0 0.85rem;
+}
+h2 {
+  font-size: 1.2rem;
+}
+section,
+form {
+  border: 1px solid light-dark(#c7d0dd, #45536b);
+  background: light-dark(#fff, #1c2230);
+  border-radius: 0.75rem;
+  padding: 1.15rem;
+  margin-top: 1.15rem;
+}
+label {
+  display: block;
+  font-weight: 600;
+}
+input,
+select,
+button,
+.button {
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  font: inherit;
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.4rem;
+  border: 1px solid light-dark(#78869b, #7d8ca4);
+}
+input,
+select,
+button {
+  background: light-dark(#fff, #202838);
+  color: inherit;
+}
+input:not([type='checkbox']),
+select {
+  width: 100%;
+}
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid light-dark(#0b55b6, #a3c7ff);
+  outline-offset: 3px;
+}
+.primary,
+.button {
+  background: light-dark(#114eb0, #a8c8ff);
+  color: light-dark(#fff, #112644);
+  border-color: transparent;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.35rem 0;
+}
+.row > input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+.columns,
+form > label {
+  margin-bottom: 0.8rem;
+}
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.check input {
+  min-height: auto;
+}
+.hint {
+  margin-top: 0;
+  font-size: 0.9rem;
+}
+output,
+pre {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.launcher {
+  padding: 0.7rem;
+}

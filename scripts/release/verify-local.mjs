@@ -25,6 +25,12 @@ for (const [browser, mv] of Object.entries({ chrome: 3, edge: 3, firefox: 2 })) 
   const file = `.output/ghost-chat-${version}-${browser}.zip`
   unzip(file, '-tq')
   const paths = new Set(unzip(file, '-Z1').trim().split(/\r?\n/))
+  assert(
+    ![...paths].some((path) =>
+      /(?:^|\/)(?:Acceptance-Runner|physical-acceptance|START\.html|runner\.html)(?:\/|$)/i.test(path)
+    ),
+    `${browser} contains physical acceptance kit files`
+  )
   const readEntry = (path) => execFileSync('unzip', ['-p', file, path], { maxBuffer: 16 * 1024 * 1024 })
   const bundledUpdates = JSON.parse(readEntry('update.json').toString('utf8'))
   const manifest = JSON.parse(readEntry('manifest.json').toString('utf8'))

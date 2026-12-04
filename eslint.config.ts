@@ -11,7 +11,7 @@ export default [
     languageOptions: { globals: globals.browser }
   },
   pluginJs.configs.recommended,
-  { files: ['scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['scripts/**/*.mjs', 'tests/**/*.mjs'], languageOptions: { globals: globals.node } },
   ...tseslint.configs.recommended,
   prettierPlugin,
   {
